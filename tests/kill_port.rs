@@ -60,6 +60,7 @@ fn kill_frees_parent_and_child_process_group() {
             dry_run: false,
             require_yes: false,
             tree: true,
+            show_secrets: false,
         },
     )
     .unwrap();
@@ -162,6 +163,7 @@ else:
             dry_run: true,
             require_yes: false,
             tree: true,
+            show_secrets: false,
         },
     )
     .unwrap();
@@ -182,6 +184,7 @@ else:
             dry_run: false,
             require_yes: false,
             tree: true,
+            show_secrets: false,
         },
     )
     .unwrap();
@@ -207,6 +210,124 @@ else:
     assert_eq!(proc_state(ancestor), Some('S'), "ancestor was signaled");
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[test]
+fn kill_frees_background_listener_in_non_interactive_agent_shell() {
+    // Reproduces an agent non-interactive shell (bash is session leader, PID == PGID == SID)
+    // that starts a background server (inheriting PGID == SID) and then runs `whose kill`.
+    let whose_bin = env!("CARGO_BIN_EXE_whose");
+    let script = r#"
+import os, shlex, subprocess, sys
+
+os.setsid()
+port_file = sys.argv[1]
+whose_bin = sys.argv[2]
+
+server_code = """
+import socket, sys, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0))
+s.listen(8)
+with open(sys.argv[1], "w") as f:
+    f.write(str(s.getsockname()[1]))
+while True:
+    time.sleep(3600)
+"""
+
+# Run in a non-interactive bash subshell that shares our session/pgid
+q_code = shlex.quote(server_code)
+q_port_file = shlex.quote(port_file)
+q_whose = shlex.quote(whose_bin)
+cmd = f'''
+python3 -c {q_code} {q_port_file} &
+srv=$!
+for _ in $(seq 1 40); do
+  [ -s {q_port_file} ] && break
+  sleep 0.05
+done
+port=$(cat {q_port_file})
+{q_whose} kill ":$port" --json
+rc=$?
+echo "EXIT=$rc"
+echo "SHELL_SURVIVED=1"
+kill "$srv" 2>/dev/null || true
+wait "$srv" 2>/dev/null || true
+'''
+proc = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+sys.stdout.write(proc.stdout)
+sys.stderr.write(proc.stderr)
+sys.exit(proc.returncode)
+"#;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let port_file = std::env::temp_dir().join(format!("whose-agent-shell-{nonce}.port"));
+    let output = Command::new("python3")
+        .arg("-c")
+        .arg(script)
+        .arg(&port_file)
+        .arg(whose_bin)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&port_file);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stdout.contains("SHELL_SURVIVED=1"),
+        "non-interactive shell did not survive:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("EXIT=0"),
+        "whose kill failed inside non-interactive shell:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("\"freed\": true") && stdout.contains("\"executed\": true"),
+        "expected freed report:\n{stdout}"
+    );
+}
+
+#[test]
+fn kill_still_refuses_session_leader_listener() {
+    // When the listener ITSELF is our session leader (PID == me.sid), `whose kill` must refuse.
+    let whose_bin = env!("CARGO_BIN_EXE_whose");
+    let script = r#"
+import os, socket, subprocess, sys
+
+os.setsid()
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0))
+s.listen(8)
+port = s.getsockname()[1]
+
+res = subprocess.run([sys.argv[1], "kill", f":{port}", "--json"], capture_output=True, text=True)
+print(f"RC={res.returncode}")
+print(res.stdout)
+print("LEADER_ALIVE=1")
+s.close()
+"#;
+    let output = Command::new("python3")
+        .arg("-c")
+        .arg(script)
+        .arg(whose_bin)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("LEADER_ALIVE=1"),
+        "session leader was signaled:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("RC=1"),
+        "expected non-zero exit code:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("\"result\": \"refused\""),
+        "expected refused action:\n{stdout}"
+    );
 }
 
 fn proc_state(pid: u32) -> Option<char> {

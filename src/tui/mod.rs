@@ -24,6 +24,11 @@ struct Row {
     port: Option<u16>,
 }
 
+struct ConfirmKill {
+    port: u16,
+    prompt: String,
+}
+
 struct App {
     data: Topology,
     outbound: bool,
@@ -31,7 +36,7 @@ struct App {
     filtering: bool,
     selected: usize,
     detail: bool,
-    confirm: bool,
+    confirm: Option<ConfirmKill>,
     status: String,
     fetched: Instant,
 }
@@ -53,12 +58,12 @@ pub fn run() -> Result<i32> {
         filtering: false,
         selected: 0,
         detail: false,
-        confirm: false,
+        confirm: None,
         status: "j/down move  / filter  enter detail  o outbound  k kill  q quit".to_string(),
         fetched: Instant::now(),
     };
     let code = loop {
-        if app.fetched.elapsed() >= Duration::from_secs(1) && !app.confirm {
+        if app.fetched.elapsed() >= Duration::from_secs(1) && app.confirm.is_none() {
             match fetch() {
                 Ok(data) => {
                     app.data = data;
@@ -87,17 +92,16 @@ pub fn run() -> Result<i32> {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             break 0;
         }
-        if app.confirm {
+        if let Some(pending) = app.confirm.as_ref() {
+            let port = pending.port;
             match key.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
-                    app.confirm = false;
-                    if let Some(port) = rows.get(app.selected).and_then(|row| row.port) {
-                        app.status = kill_port(port);
-                        app.fetched = Instant::now() - Duration::from_secs(2);
-                    }
+                    app.confirm = None;
+                    app.status = kill_port(port);
+                    app.fetched = Instant::now() - Duration::from_secs(2);
                 }
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
-                    app.confirm = false;
+                    app.confirm = None;
                     app.status = "kill cancelled".to_string();
                 }
                 _ => {}
@@ -132,8 +136,11 @@ pub fn run() -> Result<i32> {
             KeyCode::Char('k') => {
                 if app.outbound {
                     app.status = "kill applies to listeners; press o to leave outbound".to_string();
-                } else if rows.get(app.selected).and_then(|row| row.port).is_some() {
-                    app.confirm = true;
+                } else if let Some(port) = rows.get(app.selected).and_then(|row| row.port) {
+                    match preview_kill(port) {
+                        Ok(confirm) => app.confirm = Some(confirm),
+                        Err(reason) => app.status = reason,
+                    }
                 }
             }
             KeyCode::Char('j') | KeyCode::Down => {
@@ -167,6 +174,53 @@ fn empty_topology(warning: String) -> Topology {
     }
 }
 
+fn preview_kill(port: u16) -> std::result::Result<ConfirmKill, String> {
+    let spec = parse_port_spec(&port.to_string()).map_err(|err| err.to_string())?;
+    let report = free_port(
+        spec,
+        KillOpts {
+            yes: false,
+            force: false,
+            grace_ms: 2000,
+            interactive: false,
+            dry_run: true,
+            require_yes: false,
+            tree: true,
+            show_secrets: false,
+        },
+    )
+    .map_err(|err| err.to_string())?;
+    if let Some(blocked) = report
+        .actions
+        .iter()
+        .find(|a| matches!(a.result.as_str(), "refused" | "needs-force" | "unmapped"))
+    {
+        return Err(format!("cannot kill :{port}: {}", blocked.detail));
+    }
+    if let Some(warn) = report.actions.iter().find(|a| a.result == "needs-confirm") {
+        return Ok(ConfirmKill {
+            port,
+            prompt: format!(
+                "WARNING: {}. Kill listener subtree on :{port}? y / n",
+                warn.detail
+            ),
+        });
+    }
+    if report.pids.is_empty() {
+        return Err(report.message);
+    }
+    let pids = report
+        .pids
+        .iter()
+        .map(|pid| pid.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(ConfirmKill {
+        port,
+        prompt: format!("kill listener subtree on :{port} (pids {pids})? y / n"),
+    })
+}
+
 fn kill_port(port: u16) -> String {
     let spec = match parse_port_spec(&port.to_string()) {
         Ok(spec) => spec,
@@ -182,6 +236,7 @@ fn kill_port(port: u16) -> String {
             dry_run: false,
             require_yes: false,
             tree: true,
+            show_secrets: false,
         },
     ) {
         Ok(report) => report.message,
@@ -299,14 +354,14 @@ fn draw(frame: &mut ratatui::Frame, app: &App, rows: &[Row]) {
         state.select(Some(app.selected));
     }
     frame.render_stateful_widget(list, chunks[1], &mut state);
-    let detail = if app.confirm {
-        "kill this listener's process group? y / n".to_string()
+    let detail = if let Some(pending) = &app.confirm {
+        pending.prompt.clone()
     } else {
         rows.get(app.selected)
             .map(|row| row.detail.clone())
             .unwrap_or_else(|| "no sockets".to_string())
     };
-    let detail_style = if app.confirm {
+    let detail_style = if app.confirm.is_some() {
         Style::default().fg(Color::Yellow)
     } else {
         Style::default()

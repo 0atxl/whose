@@ -22,7 +22,14 @@ struct World {
     page_size: u64,
     boot: SystemTime,
     self_cgroup: String,
+    self_uid: u32,
     source: String,
+}
+
+pub struct ListenerSnapshot {
+    pub targets: Vec<KillTarget>,
+    pub unmapped: Vec<UnmappedListen>,
+    pub proc_rows: Vec<(u32, u32, u32)>,
 }
 
 fn load(want_details: impl Fn(&SocketRec) -> bool) -> Result<World> {
@@ -60,6 +67,7 @@ fn load(want_details: impl Fn(&SocketRec) -> bool) -> Result<World> {
         page_size: snap.page_size,
         boot: snap.boot,
         self_cgroup: snap.self_cgroup,
+        self_uid: nix::unistd::geteuid().as_raw(),
         source,
     })
 }
@@ -131,7 +139,7 @@ pub fn topology(opts: &QueryOpts) -> Result<Topology> {
         &world.sockets,
         &owners,
         &OutboundFilter::default(),
-        &listen_index(&world),
+        &listens,
     );
     let mut project_nodes = Vec::new();
     for (_label, acc) in projects {
@@ -154,7 +162,8 @@ pub fn topology(opts: &QueryOpts) -> Result<Topology> {
 
 pub fn listener_targets(
     spec: crate::model::PortSpec,
-) -> Result<(Vec<KillTarget>, Vec<UnmappedListen>, String)> {
+    show_secrets: bool,
+) -> Result<ListenerSnapshot> {
     let world = load(|sock| spec.contains(sock.local_port) && is_listener(sock))?;
     let mut targets: BTreeMap<u32, KillTarget> = BTreeMap::new();
     let mut unmapped = Vec::new();
@@ -183,7 +192,7 @@ pub fn listener_targets(
             };
             let target = targets
                 .entry(*pid)
-                .or_insert_with(|| kill_target(&world, proc));
+                .or_insert_with(|| kill_target(&world, proc, show_secrets));
             if !target.ports.contains(&sock.local_port) {
                 target.ports.push(sock.local_port);
             }
@@ -192,14 +201,38 @@ pub fn listener_targets(
     for target in targets.values_mut() {
         target.ports.sort_unstable();
     }
-    Ok((targets.into_values().collect(), unmapped, world.source))
+    let proc_rows = world
+        .procs
+        .values()
+        .map(|proc| (proc.pid, proc.ppid, proc.pgid))
+        .collect();
+    Ok(ListenerSnapshot {
+        targets: targets.into_values().collect(),
+        unmapped,
+        proc_rows,
+    })
 }
 
-pub fn port_is_listening(port: u16) -> Result<bool> {
+pub fn listening_ports(ports: &[u16]) -> Result<HashSet<u16>> {
+    if ports.is_empty() {
+        return Ok(HashSet::new());
+    }
     let (sockets, _) = netlink::list_sockets()?;
+    let wanted: HashSet<u16> = ports.iter().copied().collect();
     Ok(sockets
         .iter()
-        .any(|sock| sock.local_port == port && is_listener(sock)))
+        .filter(|sock| is_listener(sock) && wanted.contains(&sock.local_port))
+        .map(|sock| sock.local_port)
+        .collect())
+}
+
+pub fn any_port_listening(ports: &[u16]) -> Result<bool> {
+    Ok(!listening_ports(ports)?.is_empty())
+}
+
+#[allow(dead_code)]
+pub fn port_is_listening(port: u16) -> Result<bool> {
+    any_port_listening(&[port])
 }
 
 fn group_listeners(world: &World, opts: &QueryOpts) -> Vec<ProjectGroup> {
@@ -217,7 +250,7 @@ fn group_listeners(world: &World, opts: &QueryOpts) -> Vec<ProjectGroup> {
         }
         let owners = resolve_owners(world, sock, opts);
         if owners.is_empty() {
-            let report = port_report_with(sock, owners);
+            let report = port_report_with(sock, owners, world.self_uid);
             buckets
                 .entry(crate::model::unknown_owner_group(sock.uid))
                 .or_default()
@@ -238,7 +271,7 @@ fn group_listeners(world: &World, opts: &QueryOpts) -> Vec<ProjectGroup> {
                     (repo, worktree, branch)
                 })
                 .unwrap_or((None, None, None));
-            let report = port_report_with(sock, group_owners);
+            let report = port_report_with(sock, group_owners, world.self_uid);
             let bucket = buckets.entry(label).or_default();
             bucket.repo = repo;
             bucket.worktree = worktree;
@@ -285,14 +318,16 @@ fn project_key(owner: &OwnerReport) -> (String, Option<String>, Option<String>, 
 
 fn port_report(world: &World, sock: &SocketRec, opts: &QueryOpts) -> PortReport {
     let owners = resolve_owners(world, sock, opts);
-    port_report_with(sock, owners)
+    port_report_with(sock, owners, world.self_uid)
 }
 
-fn port_report_with(sock: &SocketRec, owners: Vec<OwnerReport>) -> PortReport {
+fn port_report_with(sock: &SocketRec, owners: Vec<OwnerReport>, self_uid: u32) -> PortReport {
     let local = format_addr(sock.local_addr, sock.local_port);
     let exposure = exposure_of(sock);
     let owner_status = if !owners.is_empty() {
         "known"
+    } else if sock.uid != self_uid {
+        "other-uid"
     } else {
         UNKNOWN_OWNER
     };
@@ -387,22 +422,29 @@ fn owner_report(world: &World, pid: u32, opts: &QueryOpts) -> Option<OwnerReport
     })
 }
 
-fn kill_target(world: &World, proc: &ProcessRec) -> KillTarget {
-    let opts = QueryOpts {
-        show_secrets: false,
-    };
+fn kill_target(world: &World, proc: &ProcessRec, show_secrets: bool) -> KillTarget {
+    let opts = QueryOpts { show_secrets };
     let owner = owner_report(world, proc.pid, &opts);
     let args0 = proc.args.first().cloned().unwrap_or_default();
+    let cmdline = owner
+        .as_ref()
+        .map(|item| item.cmdline.clone())
+        .unwrap_or_else(|| {
+            if show_secrets || proc.args.is_empty() {
+                cmdline_of(proc)
+            } else {
+                redact_cmdline(&proc.args).join(" ")
+            }
+        });
     KillTarget {
         ports: Vec::new(),
         pid: proc.pid,
         pgid: proc.pgid,
-        sid: proc.sid,
         uid: proc.uid.unwrap_or(0),
         comm: proc.comm.clone(),
         args0,
         exe: proc.exe.clone().unwrap_or_default(),
-        cmdline: cmdline_of(proc),
+        cmdline,
         supervisor: owner.and_then(|owner| owner.supervisor),
     }
 }

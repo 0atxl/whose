@@ -7,6 +7,34 @@ use crate::error::{Error, Result};
 use crate::kill::free_port;
 use crate::model::{parse_port_spec, KillOpts, OutboundFilter, QueryOpts};
 
+const MAX_CONTENT_LENGTH: usize = 4 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct McpPolicy {
+    allow_secrets: bool,
+    allow_force: bool,
+}
+
+impl McpPolicy {
+    fn from_env() -> Self {
+        Self {
+            allow_secrets: env_enabled("WHOSE_MCP_ALLOW_SECRETS"),
+            allow_force: env_enabled("WHOSE_MCP_ALLOW_FORCE"),
+        }
+    }
+}
+
+fn env_enabled(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| {
+            let trimmed = v.trim();
+            trimmed == "1"
+                || trimmed.eq_ignore_ascii_case("true")
+                || trimmed.eq_ignore_ascii_case("yes")
+        })
+        .unwrap_or(false)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Framing {
     Lines,
@@ -18,15 +46,21 @@ pub fn run_stdio() -> Result<()> {
     let mut input = BufReader::new(stdin.lock());
     let stdout = io::stdout();
     let mut output = io::BufWriter::new(stdout.lock());
+    let policy = McpPolicy::from_env();
     while let Some((framing, body)) = read_message(&mut input)? {
-        if let Some(reply) = handle_message(&body) {
+        if let Some(reply) = handle_message_with_policy(&body, policy) {
             write_message(&mut output, framing, &reply)?;
         }
     }
     Ok(())
 }
 
+#[cfg(test)]
 pub fn handle_message(text: &str) -> Option<String> {
+    handle_message_with_policy(text, McpPolicy::from_env())
+}
+
+fn handle_message_with_policy(text: &str, policy: McpPolicy) -> Option<String> {
     let value: Value = match serde_json::from_str(text) {
         Ok(value) => value,
         Err(err) => {
@@ -54,20 +88,20 @@ pub fn handle_message(text: &str) -> Option<String> {
                     "protocolVersion": negotiate_legacy(requested),
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": { "name": "whose", "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": "whose_free_port does not signal unless arguments.yes is true."
+                    "instructions": instructions(policy)
                 }),
             )
         }
-        "server/discover" => ok(id, discover_result()),
+        "server/discover" => ok(id, discover_result(policy)),
         "tools/list" => ok(
             id,
             json!({
-                "tools": tool_defs(),
+                "tools": tool_defs(policy),
                 "resultType": "complete"
             }),
         ),
         "ping" => ok(id, json!({ "resultType": "complete" })),
-        "tools/call" => match call_tool(value.get("params")) {
+        "tools/call" => match call_tool(value.get("params"), policy) {
             Ok(payload) => ok(id, payload),
             Err(err) => ok(
                 id,
@@ -82,7 +116,15 @@ pub fn handle_message(text: &str) -> Option<String> {
     Some(reply)
 }
 
-fn call_tool(params: Option<&Value>) -> std::result::Result<Value, String> {
+fn instructions(policy: McpPolicy) -> &'static str {
+    if policy.allow_force {
+        "whose_free_port does not signal unless arguments.yes is true. Supervised processes also need force."
+    } else {
+        "whose_free_port does not signal unless arguments.yes is true. Supervised or other-UID processes are refused unless WHOSE_MCP_ALLOW_FORCE=1 is set on the server."
+    }
+}
+
+fn call_tool(params: Option<&Value>, policy: McpPolicy) -> std::result::Result<Value, String> {
     let params = params.ok_or_else(|| "missing params".to_string())?;
     let name = params
         .get("name")
@@ -92,11 +134,18 @@ fn call_tool(params: Option<&Value>) -> std::result::Result<Value, String> {
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
+    let requested_secrets = args
+        .get("show_secrets")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if requested_secrets && !policy.allow_secrets {
+        return Err(
+            "show_secrets is disabled over MCP (set WHOSE_MCP_ALLOW_SECRETS=1 on the server to allow)"
+                .to_string(),
+        );
+    }
     let opts = QueryOpts {
-        show_secrets: args
-            .get("show_secrets")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        show_secrets: requested_secrets && policy.allow_secrets,
     };
     let value = match name {
         "whose_port" => {
@@ -120,9 +169,16 @@ fn call_tool(params: Option<&Value>) -> std::result::Result<Value, String> {
         }
         "whose_free_port" => {
             let spec = port_from_args(&args)?;
+            let requested_force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+            if requested_force && !policy.allow_force {
+                return Err(
+                    "force is disabled over MCP (set WHOSE_MCP_ALLOW_FORCE=1 on the server to allow)"
+                        .to_string(),
+                );
+            }
             let kill = KillOpts {
                 yes: args.get("yes").and_then(Value::as_bool).unwrap_or(false),
-                force: args.get("force").and_then(Value::as_bool).unwrap_or(false),
+                force: requested_force && policy.allow_force,
                 grace_ms: args.get("grace_ms").and_then(Value::as_u64).unwrap_or(2000),
                 interactive: false,
                 dry_run: args
@@ -131,6 +187,7 @@ fn call_tool(params: Option<&Value>) -> std::result::Result<Value, String> {
                     .unwrap_or(false),
                 require_yes: true,
                 tree: true,
+                show_secrets: opts.show_secrets,
             };
             as_json(free_port(spec, kill))?
         }
@@ -185,12 +242,12 @@ fn negotiate_legacy(requested: &str) -> &'static str {
         .unwrap_or(LATEST_LEGACY)
 }
 
-fn discover_result() -> Value {
+fn discover_result(policy: McpPolicy) -> Value {
     json!({
         "resultType": "complete",
         "supportedVersions": supported_versions(),
         "capabilities": { "tools": { "listChanged": false } },
-        "instructions": "whose_free_port does not signal unless arguments.yes is true. Supervised processes also need force.",
+        "instructions": instructions(policy),
         "ttlMs": 3600000,
         "cacheScope": "public",
         "_meta": {
@@ -202,17 +259,46 @@ fn discover_result() -> Value {
     })
 }
 
-fn tool_defs() -> Value {
+fn tool_defs(policy: McpPolicy) -> Value {
+    let mut port_props = serde_json::Map::new();
+    port_props.insert(
+        "port".to_string(),
+        json!({ "description": "Port number, :port, or start-end range" }),
+    );
+    let mut list_props = serde_json::Map::new();
+    let mut outbound_props = serde_json::Map::new();
+    outbound_props.insert("pid".to_string(), json!({ "type": "integer" }));
+    outbound_props.insert("process".to_string(), json!({ "type": "string" }));
+    outbound_props.insert(
+        "include_inbound".to_string(),
+        json!({ "type": "boolean", "description": "Also include accepted inbound sockets on local listening ports" }),
+    );
+    let mut free_props = serde_json::Map::new();
+    free_props.insert(
+        "port".to_string(),
+        json!({ "description": "Port number or range" }),
+    );
+    free_props.insert("yes".to_string(), json!({ "type": "boolean" }));
+    free_props.insert("dry_run".to_string(), json!({ "type": "boolean" }));
+    free_props.insert("grace_ms".to_string(), json!({ "type": "integer" }));
+
+    if policy.allow_secrets {
+        port_props.insert("show_secrets".to_string(), json!({ "type": "boolean" }));
+        list_props.insert("show_secrets".to_string(), json!({ "type": "boolean" }));
+        outbound_props.insert("show_secrets".to_string(), json!({ "type": "boolean" }));
+        free_props.insert("show_secrets".to_string(), json!({ "type": "boolean" }));
+    }
+    if policy.allow_force {
+        free_props.insert("force".to_string(), json!({ "type": "boolean" }));
+    }
+
     json!([
         {
             "name": "whose_port",
             "description": "Who owns a localhost TCP or UDP port: process ancestry, git worktree, exposure, tcp_info.",
             "inputSchema": {
                 "type": "object",
-                "properties": {
-                    "port": { "description": "Port number, :port, or start-end range" },
-                    "show_secrets": { "type": "boolean" }
-                },
+                "properties": Value::Object(port_props),
                 "required": ["port"]
             }
         },
@@ -221,7 +307,7 @@ fn tool_defs() -> Value {
             "description": "Listening TCP and UDP sockets grouped by git worktree.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "show_secrets": { "type": "boolean" } }
+                "properties": Value::Object(list_props)
             }
         },
         {
@@ -229,24 +315,15 @@ fn tool_defs() -> Value {
             "description": "Established, SYN_SENT, CLOSE_WAIT, and TIME_WAIT sockets with RTT, retransmits, and byte counters.",
             "inputSchema": {
                 "type": "object",
-                "properties": {
-                    "pid": { "type": "integer" },
-                    "process": { "type": "string" },
-                    "show_secrets": { "type": "boolean" }
-                }
+                "properties": Value::Object(outbound_props)
             }
         },
         {
             "name": "whose_free_port",
-            "description": "Free a listening port by signaling the listener and its descendants, never its ancestors. Refuses unless yes is true. Supervised processes also need force. Databases need yes.",
+            "description": "Free a listening port by signaling the listener and its descendants, never its ancestors. Refuses unless yes is true. Supervised or other-UID processes are refused unless WHOSE_MCP_ALLOW_FORCE=1 is set on the server. Databases need yes.",
             "inputSchema": {
                 "type": "object",
-                "properties": {
-                    "port": { "description": "Port number or range" },
-                    "yes": { "type": "boolean" },
-                    "force": { "type": "boolean" },
-                    "grace_ms": { "type": "integer" }
-                },
+                "properties": Value::Object(free_props),
                 "required": ["port"]
             }
         }
@@ -281,15 +358,18 @@ fn is_notification(value: &Value) -> bool {
 
 fn read_message(input: &mut impl BufRead) -> Result<Option<(Framing, String)>> {
     let mut line = String::new();
-    let read = input.read_line(&mut line)?;
-    if read == 0 {
-        return Ok(None);
+    loop {
+        line.clear();
+        let read = input.read_line(&mut line)?;
+        if read == 0 {
+            return Ok(None);
+        }
+        if !line.trim().is_empty() {
+            break;
+        }
     }
-    if line.to_ascii_lowercase().starts_with("content-length:") {
-        let len: usize = line
-            .split_once(':')
-            .and_then(|(_, value)| value.trim().parse().ok())
-            .ok_or_else(|| Error::new("invalid Content-Length"))?;
+    if looks_like_header(&line) {
+        let mut content_length: Option<usize> = parse_content_length(&line)?;
         loop {
             line.clear();
             let read = input.read_line(&mut line)?;
@@ -299,6 +379,15 @@ fn read_message(input: &mut impl BufRead) -> Result<Option<(Framing, String)>> {
             if line == "\n" || line == "\r\n" {
                 break;
             }
+            if let Some(len) = parse_content_length(&line)? {
+                content_length = Some(len);
+            }
+        }
+        let len = content_length.ok_or_else(|| Error::new("missing Content-Length header"))?;
+        if len > MAX_CONTENT_LENGTH {
+            return Err(Error::new(format!(
+                "Content-Length {len} exceeds maximum {MAX_CONTENT_LENGTH}"
+            )));
         }
         let mut buf = vec![0u8; len];
         input.read_exact(&mut buf)?;
@@ -306,6 +395,22 @@ fn read_message(input: &mut impl BufRead) -> Result<Option<(Framing, String)>> {
         return Ok(Some((Framing::ContentLength, text)));
     }
     Ok(Some((Framing::Lines, line)))
+}
+
+fn looks_like_header(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.starts_with("content-length:") || lower.starts_with("content-type:")
+}
+
+fn parse_content_length(line: &str) -> Result<Option<usize>> {
+    if !line.to_ascii_lowercase().starts_with("content-length:") {
+        return Ok(None);
+    }
+    let len = line
+        .split_once(':')
+        .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+        .ok_or_else(|| Error::new("invalid Content-Length"))?;
+    Ok(Some(len))
 }
 
 fn write_message(output: &mut impl Write, framing: Framing, body: &str) -> Result<()> {
@@ -393,5 +498,94 @@ mod tests {
             discovered["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
             "whose"
         );
+    }
+
+    #[test]
+    fn gates_show_secrets_and_force_behind_policy() {
+        let locked = McpPolicy {
+            allow_secrets: false,
+            allow_force: false,
+        };
+        let listed =
+            handle_message_with_policy(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, locked)
+                .unwrap();
+        let listed: Value = serde_json::from_str(&listed).unwrap();
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        for tool in tools {
+            let props = tool["inputSchema"]["properties"].as_object().unwrap();
+            assert!(
+                !props.contains_key("show_secrets"),
+                "show_secrets should not be advertised when locked: {tool}"
+            );
+            if tool["name"] == "whose_free_port" {
+                assert!(!props.contains_key("force"));
+                assert!(props.contains_key("dry_run"));
+            }
+            if tool["name"] == "whose_outbound_sockets" {
+                assert!(props.contains_key("include_inbound"));
+            }
+        }
+
+        let secret_err = handle_message_with_policy(
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whose_list_ports","arguments":{"show_secrets":true}}}"#,
+            locked,
+        )
+        .unwrap();
+        let secret_err: Value = serde_json::from_str(&secret_err).unwrap();
+        assert_eq!(secret_err["result"]["isError"], true);
+        assert!(secret_err["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("WHOSE_MCP_ALLOW_SECRETS"));
+
+        let force_err = handle_message_with_policy(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"whose_free_port","arguments":{"port":65500,"yes":true,"force":true}}}"#,
+            locked,
+        )
+        .unwrap();
+        let force_err: Value = serde_json::from_str(&force_err).unwrap();
+        assert_eq!(force_err["result"]["isError"], true);
+        assert!(force_err["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("WHOSE_MCP_ALLOW_FORCE"));
+
+        let unlocked = McpPolicy {
+            allow_secrets: true,
+            allow_force: true,
+        };
+        let listed_open = handle_message_with_policy(
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+            unlocked,
+        )
+        .unwrap();
+        let listed_open: Value = serde_json::from_str(&listed_open).unwrap();
+        let free = listed_open["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "whose_free_port")
+            .unwrap();
+        assert!(free["inputSchema"]["properties"].get("force").is_some());
+        assert!(free["inputSchema"]["properties"]
+            .get("show_secrets")
+            .is_some());
+    }
+
+    #[test]
+    fn framing_skips_blank_lines_and_handles_content_type_header() {
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let framed = format!(
+            "\n\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let mut reader = BufReader::new(framed.as_bytes());
+        let (framing, got) = read_message(&mut reader).unwrap().unwrap();
+        assert!(framing == Framing::ContentLength);
+        assert_eq!(got, body);
+
+        let huge = "Content-Length: 999999999\r\n\r\n";
+        let mut reader = BufReader::new(huge.as_bytes());
+        assert!(read_message(&mut reader).is_err());
     }
 }

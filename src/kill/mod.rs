@@ -3,11 +3,17 @@ use std::io::{self, IsTerminal, Write};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use nix::errno::Errno;
+use nix::sys::signal::{self, Signal};
+use nix::unistd::Pid;
+
 use crate::context::is_sensitive_daemon;
 use crate::engine;
-use crate::error::Result;
-use crate::model::{FreeAction, FreeReport, Identity, KillOpts, KillTarget, PortSpec};
-use crate::proc::{self, parse_stat};
+use crate::error::{Error, Result};
+use crate::model::{
+    FreeAction, FreeReport, Identity, KillOpts, KillTarget, PortSpec, SupervisorInfo,
+};
+use crate::proc::parse_stat;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Assessment {
@@ -16,8 +22,18 @@ struct Assessment {
     confirm: Option<String>,
 }
 
+struct ActiveShot {
+    action_index: usize,
+    shot: Shot,
+    ports: Vec<u16>,
+    supervisor: Option<SupervisorInfo>,
+}
+
 pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
-    let (targets, unmapped, _source) = engine::listener_targets(spec)?;
+    let snap = engine::listener_targets(spec, opts.show_secrets)?;
+    let targets = snap.targets;
+    let unmapped = snap.unmapped;
+    let rows = snap.proc_rows;
     let ports = collect_ports(&targets, &unmapped);
     if targets.is_empty() && unmapped.is_empty() {
         return Ok(FreeReport {
@@ -31,12 +47,6 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
         });
     }
     let me = current_identity();
-    let snap = proc::scan_basic()?;
-    let rows: Vec<(u32, u32, u32)> = snap
-        .procs
-        .values()
-        .map(|proc| (proc.pid, proc.ppid, proc.pgid))
-        .collect();
     let assessments: Vec<Assessment> = targets.iter().map(|target| assess(target, &me)).collect();
     let needs_confirm = assessments.iter().any(|item| item.confirm.is_some());
     if needs_confirm && !opts.yes && opts.interactive {
@@ -52,7 +62,7 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
     let preview_only = opts.dry_run || (opts.require_yes && !opts.yes);
     let hold_for_confirm = assessments.iter().any(|item| item.confirm.is_some()) && !opts.yes;
     let mut actions = Vec::new();
-    let mut shots: Vec<Shot> = Vec::new();
+    let mut active_shots: Vec<ActiveShot> = Vec::new();
     let mut planned: Vec<u32> = Vec::new();
     for (target, assessment) in targets.iter().zip(assessments.iter()) {
         if let Some(reason) = &assessment.hard {
@@ -73,13 +83,22 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
             continue;
         }
         let scope = scope_for(target.pid, target.pgid, &rows, &me);
+        if scope.pids.is_empty() {
+            actions.push(action(
+                target,
+                "refused",
+                "no signalable pids remain in listener subtree",
+            ));
+            continue;
+        }
         for pid in &scope.pids {
             if !planned.contains(pid) {
                 planned.push(*pid);
             }
         }
-        let listed = scope
-            .pids
+        let mut display_pids = scope.pids.clone();
+        display_pids.sort_unstable();
+        let listed = display_pids
             .iter()
             .map(|pid| pid.to_string())
             .collect::<Vec<_>>()
@@ -98,12 +117,25 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
             actions.push(action(target, "dry-run", &why));
             continue;
         }
-        shots.push(scope);
-        actions.push(action(
-            target,
-            "signaled",
-            &format!("SIGTERM {scope_name} pids {listed}"),
-        ));
+        match deliver(&scope, Signal::SIGTERM) {
+            Ok(()) => {
+                let action_index = actions.len();
+                actions.push(action(
+                    target,
+                    "signaled",
+                    &format!("SIGTERM {scope_name} pids {listed}"),
+                ));
+                active_shots.push(ActiveShot {
+                    action_index,
+                    shot: scope,
+                    ports: target.ports.clone(),
+                    supervisor: target.supervisor.clone(),
+                });
+            }
+            Err(err) => {
+                actions.push(action(target, "failed", &format!("SIGTERM failed: {err}")));
+            }
+        }
     }
     for item in &unmapped {
         actions.push(FreeAction {
@@ -118,12 +150,7 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
             ),
         });
     }
-    if !shots.is_empty() {
-        for shot in &shots {
-            let _ = deliver(shot, libc::SIGTERM);
-        }
-    }
-    let executed = actions.iter().any(|item| item.result == "signaled");
+    let executed = !active_shots.is_empty();
     let watch_ports: Vec<u16> = if ports.is_empty() {
         spec.ports().collect()
     } else {
@@ -132,29 +159,79 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
     if executed {
         let cleared = wait_until_clear(&watch_ports, opts.grace_ms)?;
         if !cleared {
-            for shot in &shots {
-                let _ = deliver(shot, libc::SIGKILL);
-            }
-            for action in &mut actions {
-                if action.result == "signaled" {
-                    action.result = "escalated".to_string();
-                    action.detail = format!(
-                        "still listening after {} ms; sent SIGKILL to the listener subtree",
-                        opts.grace_ms
-                    );
+            let still_bound = engine::listening_ports(&watch_ports)?;
+            let mut escalated_any = false;
+            for active in &active_shots {
+                if !active.ports.iter().any(|port| still_bound.contains(port)) {
+                    continue;
+                }
+                match deliver(&active.shot, Signal::SIGKILL) {
+                    Ok(()) => {
+                        escalated_any = true;
+                        actions[active.action_index].result = "escalated".to_string();
+                        actions[active.action_index].detail = format!(
+                            "still listening after {} ms; sent SIGKILL to the listener subtree",
+                            opts.grace_ms
+                        );
+                    }
+                    Err(err) => {
+                        actions[active.action_index].result = "failed".to_string();
+                        actions[active.action_index].detail = format!("SIGKILL failed: {err}");
+                    }
                 }
             }
-            let _ = wait_until_clear(&watch_ports, 200)?;
+            if escalated_any {
+                let _ = wait_until_clear(&watch_ports, 200)?;
+            }
         }
     }
-    let freed = watch_ports.iter().try_fold(true, |ok, port| {
-        Ok::<bool, crate::error::Error>(ok && !engine::port_is_listening(*port)?)
-    })?;
+    let remaining = engine::listening_ports(&watch_ports)?;
+    let freed = remaining.is_empty();
+    let mut respawn_note: Option<String> = None;
+    if !freed && executed {
+        let supervised_remaining: Vec<&ActiveShot> = active_shots
+            .iter()
+            .filter(|active| {
+                active.supervisor.as_ref().is_some_and(|s| s.blocks_kill)
+                    && active.ports.iter().any(|port| remaining.contains(port))
+            })
+            .collect();
+        if !supervised_remaining.is_empty() {
+            if let Ok(after) = engine::listener_targets(spec, opts.show_secrets) {
+                let planned_set: HashSet<u32> = planned.iter().copied().collect();
+                for active in supervised_remaining {
+                    let respawned_pid = after.targets.iter().find_map(|item| {
+                        if !planned_set.contains(&item.pid)
+                            && item.ports.iter().any(|port| active.ports.contains(port))
+                        {
+                            Some(item.pid)
+                        } else {
+                            None
+                        }
+                    });
+                    if let (Some(new_pid), Some(sup)) = (respawned_pid, &active.supervisor) {
+                        let note = format!(
+                            "respawned by supervisor ({} {}, new pid {}) — {}",
+                            sup.kind, sup.name, new_pid, sup.stop
+                        );
+                        actions[active.action_index].detail = note.clone();
+                        if respawn_note.is_none() {
+                            respawn_note = Some(note);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    planned.sort_unstable();
+    planned.dedup();
     let message = if freed && executed {
         format!("freed {}", format_ports(&watch_ports))
     } else if freed {
         format!("{} is free", format_ports(&watch_ports))
-    } else if preview_only {
+    } else if let Some(note) = respawn_note {
+        format!("{note} ({})", format_ports(&watch_ports))
+    } else if preview_only && !planned.is_empty() {
         let why = if opts.require_yes && !opts.yes {
             "refusing to signal without yes: true"
         } else {
@@ -163,6 +240,11 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
         format!(
             "{why}; would signal pids {} on {}",
             format_pid_list(&planned),
+            format_ports(&watch_ports)
+        )
+    } else if actions.iter().any(|item| item.result == "refused") {
+        format!(
+            "refused to signal listener on {}",
             format_ports(&watch_ports)
         )
     } else if hold_for_confirm {
@@ -175,11 +257,19 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
             "not fully signaled; a supervisor or other uid needs --force ({})",
             format_ports(&watch_ports)
         )
+    } else if actions.iter().any(|item| item.result == "failed") {
+        format!(
+            "failed to signal listener on {}",
+            format_ports(&watch_ports)
+        )
+    } else if preview_only {
+        format!(
+            "dry-run; would signal pids none on {}",
+            format_ports(&watch_ports)
+        )
     } else {
         format!("port still bound: {}", format_ports(&watch_ports))
     };
-    planned.sort_unstable();
-    planned.dedup();
     Ok(FreeReport {
         ports: watch_ports,
         executed,
@@ -193,19 +283,23 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
 
 struct Shot {
     kill_group: Option<u32>,
+    /// Children-first signaling order.
     pids: Vec<u32>,
 }
 
 fn scope_for(listener: u32, pgid: u32, rows: &[(u32, u32, u32)], me: &Identity) -> Shot {
-    let (kill_group, mut pids) = scope_pids(listener, pgid, rows, me);
-    pids.sort_unstable();
-    pids.dedup();
+    let (kill_group, pids) = scope_pids(listener, pgid, rows, me);
     Shot { kill_group, pids }
 }
 
-/// Pids to signal for one listener. `kill_group` is set only when the process
+fn is_protected_pid(pid: u32, me: &Identity) -> bool {
+    pid <= 1 || pid == me.pid || me.ancestors.contains(&pid) || (me.sid != 0 && pid == me.sid)
+}
+
+/// Pids to signal for one listener, ordered children-first so descendants are
+/// signaled before their parent. `kill_group` is set only when the process
 /// group leader is the listener or one of its descendants and every member of
-/// that group is inside the subtree. Ancestors are never included.
+/// that group is inside the subtree (and never our own group or session group).
 fn scope_pids(
     listener: u32,
     pgid: u32,
@@ -216,41 +310,47 @@ fn scope_pids(
     for (pid, ppid, _) in rows {
         children.entry(*ppid).or_default().push(*pid);
     }
+    for kids in children.values_mut() {
+        kids.sort_unstable();
+    }
     let mut tree = Vec::new();
     let mut seen = HashSet::new();
-    let mut stack = vec![listener];
-    while let Some(pid) = stack.pop() {
-        if pid <= 1 || !seen.insert(pid) {
-            continue;
-        }
-        if pid == me.pid || me.ancestors.contains(&pid) {
-            continue;
-        }
+    let mut queue = Vec::new();
+    if !is_protected_pid(listener, me) {
+        seen.insert(listener);
+        queue.push(listener);
+    }
+    let mut head = 0;
+    while head < queue.len() {
+        let pid = queue[head];
+        head += 1;
         tree.push(pid);
         if let Some(kids) = children.get(&pid) {
-            stack.extend(kids.iter().copied());
+            for kid in kids {
+                if !is_protected_pid(*kid, me) && seen.insert(*kid) {
+                    queue.push(*kid);
+                }
+            }
         }
     }
-    if tree.is_empty() && listener > 1 && listener != me.pid && !me.ancestors.contains(&listener) {
-        tree.push(listener);
+    // Reverse BFS order so leaves/children are signaled before their parents.
+    tree.reverse();
+    if pgid <= 1 || pgid == me.pgid || (me.sid != 0 && pgid == me.sid) {
+        return (None, tree);
     }
     let members: Vec<u32> = rows
         .iter()
-        .filter(|(_, _, group)| *group == pgid && pgid != 0)
+        .filter(|(_, _, group)| *group == pgid)
         .map(|(pid, _, _)| *pid)
         .collect();
-    if pgid == me.pgid {
-        return (None, tree);
-    }
-    let leader_in_tree = pgid > 1 && tree.contains(&pgid);
+    let tree_set: HashSet<u32> = tree.iter().copied().collect();
+    let leader_in_tree = tree_set.contains(&pgid);
     let group_safe = leader_in_tree
         && !members.is_empty()
-        && members.iter().all(|pid| tree.contains(pid))
-        && !members
-            .iter()
-            .any(|pid| me.ancestors.contains(pid) || *pid == me.pid);
+        && members.iter().all(|pid| tree_set.contains(pid))
+        && !members.iter().any(|pid| is_protected_pid(*pid, me));
     if group_safe {
-        (Some(pgid), members)
+        (Some(pgid), tree)
     } else {
         (None, tree)
     }
@@ -277,26 +377,25 @@ fn assess(target: &KillTarget, me: &Identity) -> Assessment {
         assessment.hard = Some(format!("refusing to signal ancestor pid {}", target.pid));
         return assessment;
     }
-    let targets_session_leader = target.sid != 0 && target.pid == target.sid;
-    if me.sid != 0
-        && (target.pid == me.sid
-            || target.pgid == me.sid
-            || (targets_session_leader && target.sid == me.sid))
-    {
+    if me.sid != 0 && target.pid == me.sid {
         assessment.hard = Some("refusing to signal the session leader".to_string());
         return assessment;
     }
+    let mut force_reasons = Vec::new();
     if target.uid != me.uid {
-        assessment.force = Some(format!(
+        force_reasons.push(format!(
             "pid {} is uid {}, not {} (pass --force to signal another user)",
             target.pid, target.uid, me.uid
         ));
     }
     if let Some(supervisor) = target.supervisor.as_ref().filter(|item| item.blocks_kill) {
-        assessment.force = Some(format!(
+        force_reasons.push(format!(
             "supervised by {} {} — {}",
             supervisor.kind, supervisor.name, supervisor.stop
         ));
+    }
+    if !force_reasons.is_empty() {
+        assessment.force = Some(force_reasons.join("; "));
     }
     if is_sensitive_daemon(&target.comm, &target.args0, &target.exe) {
         assessment.confirm = Some(format!(
@@ -351,66 +450,47 @@ fn wait_until_clear(ports: &[u16], grace_ms: u64) -> Result<bool> {
 }
 
 fn ports_clear(ports: &[u16]) -> Result<bool> {
-    for port in ports {
-        if engine::port_is_listening(*port)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    Ok(!engine::any_port_listening(ports)?)
 }
 
-fn deliver(shot: &Shot, signal: i32) -> Result<()> {
+fn deliver(shot: &Shot, sig: Signal) -> Result<()> {
     if let Some(pgid) = shot.kill_group {
-        signal_group(pgid, signal)
+        signal_group(pgid, sig)
     } else {
+        let mut first_err: Option<Error> = None;
         for pid in &shot.pids {
-            signal_one(*pid, signal)?;
+            if let Err(err) = signal_one(*pid, sig) {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
         }
-        Ok(())
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 }
 
-fn signal_one(pid: u32, signal: i32) -> Result<()> {
-    if pid <= 1 {
-        return Err(crate::error::Error::new("refusing to signal pid 1"));
+fn signal_one(pid: u32, sig: Signal) -> Result<()> {
+    if pid <= 1 || pid > i32::MAX as u32 {
+        return Err(Error::new(format!("refusing to signal pid {pid}")));
     }
-    let named = match signal {
-        libc::SIGKILL => nix::sys::signal::Signal::SIGKILL,
-        _ => nix::sys::signal::Signal::SIGTERM,
-    };
-    let rc = unsafe { libc::kill(pid as i32, named as i32) };
-    if rc == 0 {
-        return Ok(());
-    }
-    let err = io::Error::last_os_error();
-    if err.raw_os_error() == Some(libc::ESRCH) {
-        Ok(())
-    } else {
-        Err(err.into())
+    match signal::kill(Pid::from_raw(pid as i32), sig) {
+        Ok(()) | Err(Errno::ESRCH) => Ok(()),
+        Err(err) => Err(io::Error::from_raw_os_error(err as i32).into()),
     }
 }
 
-fn signal_group(pgid: u32, signal: i32) -> Result<()> {
-    if pgid == 0 || pgid > i32::MAX as u32 {
-        return Err(crate::error::Error::new(
-            "refusing to signal process group 0",
-        ));
+fn signal_group(pgid: u32, sig: Signal) -> Result<()> {
+    if pgid <= 1 || pgid > i32::MAX as u32 {
+        return Err(Error::new(format!(
+            "refusing to signal process group {pgid}"
+        )));
     }
-    // Map through nix so the signal we pass to killpg is one of the named
-    // constants. killpg reaches every member of the group (parent and child).
-    let named = match signal {
-        libc::SIGKILL => nix::sys::signal::Signal::SIGKILL,
-        _ => nix::sys::signal::Signal::SIGTERM,
-    };
-    let rc = unsafe { libc::killpg(pgid as i32, named as i32) };
-    if rc == 0 {
-        return Ok(());
-    }
-    let err = io::Error::last_os_error();
-    if err.raw_os_error() == Some(libc::ESRCH) {
-        Ok(())
-    } else {
-        Err(err.into())
+    match signal::killpg(Pid::from_raw(pgid as i32), sig) {
+        Ok(()) | Err(Errno::ESRCH) => Ok(()),
+        Err(err) => Err(io::Error::from_raw_os_error(err as i32).into()),
     }
 }
 
@@ -503,7 +583,6 @@ mod tests {
             ports: vec![3000],
             pid,
             pgid,
-            sid: pgid,
             uid,
             comm: comm.to_string(),
             args0: comm.to_string(),
@@ -535,8 +614,7 @@ mod tests {
         assert!(assess(&sample_target(10, 10, 1000, "whose"), &me)
             .hard
             .is_some());
-        let mut sibling = sample_target(50, 10, 1000, "node");
-        sibling.sid = 2;
+        let sibling = sample_target(50, 10, 1000, "node");
         assert!(
             assess(&sibling, &me).hard.is_none(),
             "a listener that shares our process group is signaled by pid"
@@ -563,12 +641,10 @@ mod tests {
         let decision = assess(&node, &me);
         assert!(decision.force.as_deref().unwrap().contains("systemctl"));
 
-        let mut other = sample_target(91, 91, 0, "nginx");
-        other.sid = 91;
+        let other = sample_target(91, 91, 0, "nginx");
         assert!(assess(&other, &me).force.is_some());
 
-        let mut plain = sample_target(100, 100, 1000, "node");
-        plain.sid = 100;
+        let plain = sample_target(100, 100, 1000, "node");
         let decision = assess(&plain, &me);
         assert!(decision.hard.is_none());
         assert!(decision.force.is_none());
@@ -594,9 +670,59 @@ mod tests {
 
         // The listener is the group leader, so the group is safe.
         let rows = [(10, 1, 10), (11, 10, 10)];
-        let (group, mut pids) = scope_pids(10, 10, &rows, &me);
-        pids.sort_unstable();
+        let (group, pids) = scope_pids(10, 10, &rows, &me);
         assert_eq!(group, Some(10));
-        assert_eq!(pids, vec![10, 11]);
+        assert_eq!(
+            pids,
+            vec![11, 10],
+            "children should be signaled before parent"
+        );
+
+        // Non-interactive shell case: background listener shares pgid == me.sid.
+        let agent_me = Identity {
+            pid: 20,
+            uid: 1000,
+            pgid: 5,
+            sid: 5,
+            ancestors: vec![5, 1],
+        };
+        let bg = KillTarget {
+            ports: vec![3000],
+            pid: 10,
+            pgid: 5,
+            uid: 1000,
+            comm: "python3".to_string(),
+            args0: "python3".to_string(),
+            exe: "/usr/bin/python3".to_string(),
+            cmdline: "python3".to_string(),
+            supervisor: None,
+        };
+        assert!(
+            assess(&bg, &agent_me).hard.is_none(),
+            "background listener sharing agent shell pgid/sid must be allowed"
+        );
+        let rows = [(5, 1, 5), (10, 5, 5), (11, 10, 5), (20, 5, 5)];
+        let (group, pids) = scope_pids(10, 5, &rows, &agent_me);
+        assert!(
+            group.is_none(),
+            "must never killpg our session/process group"
+        );
+        assert_eq!(pids, vec![11, 10]);
+        assert!(!pids.contains(&5));
+        assert!(!pids.contains(&20));
+
+        // The session leader itself is still refused even if not in ancestors.
+        let reparented_me = Identity {
+            pid: 20,
+            uid: 1000,
+            pgid: 20,
+            sid: 5,
+            ancestors: vec![1],
+        };
+        let leader = sample_target(5, 5, 1000, "bash");
+        assert!(
+            assess(&leader, &reparented_me).hard.is_some(),
+            "session leader process itself must still be refused"
+        );
     }
 }

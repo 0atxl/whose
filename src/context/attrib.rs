@@ -16,8 +16,7 @@ pub struct SupervisorFacts<'a> {
 pub fn filter_env(env: &[(String, String)], show_secrets: bool) -> Vec<EnvPair> {
     let mut out = Vec::new();
     for (key, value) in env {
-        let url = url_has_userinfo(value);
-        if !is_allowlisted(key) && !url {
+        if !is_allowlisted(key) {
             continue;
         }
         if show_secrets {
@@ -36,7 +35,7 @@ pub fn filter_env(env: &[(String, String)], show_secrets: bool) -> Vec<EnvPair> 
             });
             continue;
         }
-        let shown = redact_url_credentials(value);
+        let shown = redact_value(value);
         out.push(EnvPair {
             key: key.clone(),
             value: shown.clone(),
@@ -56,10 +55,8 @@ pub fn redact_cmdline(args: &[String]) -> Vec<String> {
         if let Some((key, value)) = split_env_assign(arg) {
             if assignment_is_secret(key) {
                 out.push(format!("{key}=<redacted>"));
-            } else if url_has_userinfo(value) {
-                out.push(format!("{key}={}", redact_url_credentials(value)));
             } else {
-                out.push(arg.clone());
+                out.push(format!("{key}={}", redact_value(value)));
             }
             index += 1;
             continue;
@@ -68,15 +65,15 @@ pub fn redact_cmdline(args: &[String]) -> Vec<String> {
             if flag_is_secret(flag) {
                 out.push(format!("{flag}=<redacted>"));
             } else {
-                out.push(format!("{flag}={}", redact_url_credentials(value)));
+                out.push(format!("{flag}={}", redact_value(value)));
             }
             index += 1;
             continue;
         }
-        if flag_is_secret(arg) {
+        if arg.starts_with('-') && flag_is_secret(arg) {
             out.push(arg.clone());
             if let Some(next) = args.get(index + 1) {
-                if !next.starts_with('-') {
+                if !next.starts_with("--") {
                     out.push("<redacted>".to_string());
                     index += 2;
                     continue;
@@ -85,7 +82,7 @@ pub fn redact_cmdline(args: &[String]) -> Vec<String> {
             index += 1;
             continue;
         }
-        out.push(redact_url_credentials(arg));
+        out.push(redact_value(arg));
         index += 1;
     }
     out
@@ -132,6 +129,7 @@ fn flag_is_secret(flag: &str) -> bool {
     const MARKERS: &[&str] = &[
         "password",
         "passwd",
+        "pwd",
         "secret",
         "token",
         "api-key",
@@ -139,11 +137,114 @@ fn flag_is_secret(flag: &str) -> bool {
         "api_key",
         "access-key",
         "access_key",
+        "private-key",
+        "private_key",
         "credential",
+        "auth",
+        "bearer",
+        "dsn",
+        "jwt",
+        "cookie",
     ];
     MARKERS
         .iter()
         .any(|marker| name == *marker || name.ends_with(marker) || name.contains(marker))
+}
+
+fn redact_value(text: &str) -> String {
+    if looks_like_secret_token(text) {
+        return "<redacted>".to_string();
+    }
+    let urls = redact_url_credentials(text);
+    redact_auth_scheme(&urls)
+}
+
+fn looks_like_secret_token(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.len() < 8 || trimmed.contains(char::is_whitespace) || trimmed.contains('/') {
+        return false;
+    }
+    const PREFIXES: &[&str] = &[
+        "sk-",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "xoxb-",
+        "xoxp-",
+        "xoxa-",
+        "xoxs-",
+        "AKIA",
+        "ASIA",
+        "glpat-",
+        "npm_",
+        "pypi-",
+        "AIza",
+        "hf_",
+    ];
+    if PREFIXES.iter().any(|prefix| trimmed.starts_with(prefix)) {
+        return true;
+    }
+    looks_like_jwt(trimmed)
+}
+
+fn looks_like_jwt(text: &str) -> bool {
+    if text.len() < 20 || !text.starts_with("eyJ") {
+        return false;
+    }
+    let mut parts = text.split('.');
+    let Some(header) = parts.next() else {
+        return false;
+    };
+    let Some(payload) = parts.next() else {
+        return false;
+    };
+    let Some(sig) = parts.next() else {
+        return false;
+    };
+    if parts.next().is_some() {
+        return false;
+    }
+    [header, payload, sig].iter().all(|part| {
+        part.len() >= 4
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+
+fn redact_auth_scheme(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    for scheme in ["bearer ", "basic "] {
+        if let Some(pos) = lower.find(scheme) {
+            let before = &lower[..pos];
+            let allowed_prefix = before.is_empty()
+                || before.trim_end().ends_with("authorization:")
+                || before.trim_end().ends_with("proxy-authorization:");
+            if !allowed_prefix {
+                continue;
+            }
+            let val_start = pos + scheme.len();
+            let rest = &text[val_start..];
+            let trimmed = rest.trim_start();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let lead_ws = rest.len() - trimmed.len();
+            let token_len = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+            if token_len == 0 {
+                continue;
+            }
+            let mut out = String::with_capacity(text.len());
+            out.push_str(&text[..val_start + lead_ws]);
+            out.push_str("<redacted>");
+            out.push_str(&trimmed[token_len..]);
+            return out;
+        }
+    }
+    text.to_string()
 }
 
 pub fn redact_url_credentials(text: &str) -> String {
@@ -173,10 +274,6 @@ pub fn redact_url_credentials(text: &str) -> String {
     out
 }
 
-fn url_has_userinfo(text: &str) -> bool {
-    redact_url_credentials(text) != text
-}
-
 fn is_allowlisted(key: &str) -> bool {
     matches!(
         key,
@@ -186,12 +283,23 @@ fn is_allowlisted(key: &str) -> bool {
 }
 
 fn is_secret_key(key: &str) -> bool {
-    key == "DATABASE_URL"
-        || key.ends_with("_KEY")
-        || key.ends_with("_SECRET")
-        || key.ends_with("_TOKEN")
-        || key.ends_with("_PASSWORD")
-        || key.ends_with("_PASSWD")
+    let upper = key.to_ascii_uppercase();
+    const SUFFIXES: &[&str] = &[
+        "_KEY",
+        "_SECRET",
+        "_TOKEN",
+        "_PASSWORD",
+        "_PASSWD",
+        "_PWD",
+        "_CREDENTIALS",
+        "_CREDENTIAL",
+        "_AUTH",
+        "_DSN",
+        "_BEARER",
+        "_JWT",
+        "_COOKIE",
+    ];
+    upper == "DATABASE_URL" || SUFFIXES.iter().any(|suffix| upper.ends_with(suffix))
 }
 
 pub fn classify(facts: &SupervisorFacts<'_>) -> Option<SupervisorInfo> {
@@ -521,18 +629,32 @@ mod tests {
     fn redacts_url_passwords_and_cmdline_secrets() {
         let env = vec![
             (
-                "REDIS_URL".into(),
+                "VITE_REDIS_URL".into(),
                 "redis://:super-secret-value@localhost:6379/0".into(),
             ),
             (
-                "CACHE_URL".into(),
+                "NEXT_PUBLIC_CACHE_URL".into(),
                 "https://app:super-secret-value@example.com/db".into(),
+            ),
+            ("VITE_DB_PWD".into(), "super-secret-value".into()),
+            ("VITE_API_AUTH".into(), "super-secret-value".into()),
+            ("NEXT_PUBLIC_DSN".into(), "super-secret-value".into()),
+            ("VITE_CLOUD_CREDENTIALS".into(), "super-secret-value".into()),
+            ("VITE_TOKEN_VAL".into(), "sk-live-super-secret-999".into()),
+            (
+                "INTERNAL_ADMIN_URL".into(),
+                "https://admin:super-secret-value@internal.corp/db".into(),
             ),
         ];
         let filtered = filter_env(&env, false);
         let blob = serde_json::to_string(&filtered).unwrap();
         assert!(!blob.contains("super-secret-value"), "{blob}");
-        assert!(blob.contains("REDIS_URL"), "{blob}");
+        assert!(!blob.contains("sk-live-super-secret-999"), "{blob}");
+        assert!(
+            !blob.contains("INTERNAL_ADMIN_URL") && !blob.contains("internal.corp"),
+            "non-allowlisted URL env var must not bypass the allowlist: {blob}"
+        );
+        assert!(blob.contains("VITE_REDIS_URL"), "{blob}");
         assert!(
             blob.contains("redis://:<redacted>@localhost:6379/0"),
             "{blob}"
@@ -541,6 +663,25 @@ mod tests {
             blob.contains("https://app:<redacted>@example.com/db"),
             "{blob}"
         );
+        assert!(filtered
+            .iter()
+            .any(|e| e.key == "VITE_DB_PWD" && e.redacted));
+        assert!(filtered
+            .iter()
+            .any(|e| e.key == "VITE_API_AUTH" && e.redacted));
+        assert!(filtered
+            .iter()
+            .any(|e| e.key == "NEXT_PUBLIC_DSN" && e.redacted));
+        assert!(filtered
+            .iter()
+            .any(|e| e.key == "VITE_CLOUD_CREDENTIALS" && e.redacted));
+        assert!(filtered
+            .iter()
+            .any(|e| e.key == "VITE_TOKEN_VAL" && e.redacted));
+
+        // Even with show_secrets=true, non-allowlisted vars stay excluded.
+        let shown = filter_env(&env, true);
+        assert!(!shown.iter().any(|e| e.key == "INTERNAL_ADMIN_URL"));
 
         let args = redact_cmdline(&[
             "node".into(),
@@ -548,19 +689,44 @@ mod tests {
             "--api-token=sk-live-secret".into(),
             "--password".into(),
             "hunter2".into(),
+            "--pwd".into(),
+            "-leadingdashpass".into(),
             "--port".into(),
             "3000".into(),
             "TOKEN=sekret".into(),
+            "CUSTOM=ghp_1234567890abcdef".into(),
+            "sk-ant-standalone123".into(),
+            "xoxb-123456-slacktoken".into(),
+            "AKIAIOSFODNN7EXAMPLE".into(),
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U".into(),
+            "Authorization: Bearer topsecretbearer".into(),
             "https://user:hunter2@example.com/x".into(),
         ]);
         let joined = args.join(" ");
-        assert!(!joined.contains("sk-live-secret"), "{joined}");
-        assert!(!joined.contains("hunter2"), "{joined}");
-        assert!(!joined.contains("sekret"), "{joined}");
+        for leaked in [
+            "sk-live-secret",
+            "hunter2",
+            "leadingdashpass",
+            "sekret",
+            "ghp_1234567890abcdef",
+            "sk-ant-standalone123",
+            "xoxb-123456-slacktoken",
+            "AKIAIOSFODNN7EXAMPLE",
+            "eyJhbGciOiJIUzI1NiJ9",
+            "topsecretbearer",
+        ] {
+            assert!(!joined.contains(leaked), "leaked {leaked} in {joined}");
+        }
         assert!(joined.contains("--api-token=<redacted>"), "{joined}");
         assert!(joined.contains("--password <redacted>"), "{joined}");
+        assert!(joined.contains("--pwd <redacted>"), "{joined}");
         assert!(joined.contains("--port 3000"), "{joined}");
         assert!(joined.contains("TOKEN=<redacted>"), "{joined}");
+        assert!(joined.contains("CUSTOM=<redacted>"), "{joined}");
+        assert!(
+            joined.contains("Authorization: Bearer <redacted>"),
+            "{joined}"
+        );
         assert!(
             joined.contains("https://user:<redacted>@example.com/x"),
             "{joined}"

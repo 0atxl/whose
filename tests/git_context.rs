@@ -63,7 +63,16 @@ fn linked_worktree_and_secret_redaction() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let proc = load_process(child.id()).unwrap();
+    let mut proc = load_process(child.id()).unwrap();
+    for _ in 0..20 {
+        if proc.cwd.is_some() && !proc.environ.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        if let Ok(next) = load_process(child.id()) {
+            proc = next;
+        }
+    }
     let cwd_git = find_git(std::path::Path::new(proc.cwd.as_deref().unwrap())).unwrap();
     assert_eq!(cwd_git.branch, "feature");
     assert_eq!(cwd_git.repo_name, "repo");

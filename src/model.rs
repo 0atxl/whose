@@ -355,6 +355,8 @@ pub struct KillOpts {
     /// Signal the listener and its descendants. This is always the scope; the
     /// flag is accepted so `whose kill --tree` matches the preview.
     pub tree: bool,
+    /// Include unredacted secrets in the returned report (off by default).
+    pub show_secrets: bool,
 }
 
 impl Default for KillOpts {
@@ -367,6 +369,7 @@ impl Default for KillOpts {
             dry_run: false,
             require_yes: false,
             tree: true,
+            show_secrets: false,
         }
     }
 }
@@ -605,7 +608,6 @@ pub struct KillTarget {
     pub ports: Vec<u16>,
     pub pid: u32,
     pub pgid: u32,
-    pub sid: u32,
     pub uid: u32,
     pub comm: String,
     pub args0: String,

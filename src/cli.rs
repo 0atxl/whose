@@ -32,7 +32,7 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// Show secret-shaped environment values (off by default).
+    /// Show redacted secrets in environment, command lines, and URLs (off by default).
     #[arg(long, global = true)]
     pub show_secrets: bool,
 
@@ -57,7 +57,7 @@ pub enum Cmd {
         #[arg(long)]
         inbound: bool,
     },
-    /// Free a listener: SIGTERM its process group, then SIGKILL after the grace period.
+    /// Free a listener: SIGTERM its subtree, then SIGKILL after the grace period.
     #[command(alias = "free")]
     Kill {
         /// Port (`:3000`) or range (`3000-3010`).
@@ -152,6 +152,7 @@ pub fn run() -> Result<i32> {
                     dry_run,
                     require_yes: false,
                     tree,
+                    show_secrets: cli.show_secrets,
                 },
             )?;
             if cli.json {
@@ -159,7 +160,15 @@ pub fn run() -> Result<i32> {
             } else {
                 emit(&render::free(&report, color))?;
             }
-            Ok(if report.dry_run || report.freed { 0 } else { 1 })
+            let blocked_or_failed = report
+                .actions
+                .iter()
+                .any(|action| matches!(action.result.as_str(), "refused" | "failed"));
+            Ok(if (report.dry_run && !blocked_or_failed) || report.freed {
+                0
+            } else {
+                1
+            })
         }
         Some(Cmd::Watch) => tui::run(),
         Some(Cmd::Serve { port }) => {

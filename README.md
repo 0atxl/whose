@@ -26,7 +26,7 @@ whose ls
 whose outbound              # ESTABLISHED, SYN_SENT, CLOSE_WAIT, TIME_WAIT
 whose outbound --pid 4242
 whose outbound --proc node
-whose kill :3000            # SIGTERM the process group, then SIGKILL if needed
+whose kill :3000            # SIGTERM the listener subtree, then SIGKILL if needed
 whose free :3000 --yes      # alias of kill; --yes confirms shared daemons
 whose watch                 # live TUI (alias: whose tui)
 whose serve --port 7070     # 127.0.0.1 dashboard
@@ -38,9 +38,9 @@ whose :3000 --json
 
 It polls sock_diag every 50 ms and escalates to `SIGKILL` only if the port is still in `LISTEN` after the grace period (default 2000 ms, `--grace-ms`).
 
-It will not signal pid 1, its own process, an ancestor, its own process group, or the session leader. Another user's process, and anything supervised by systemd, pm2, or `docker-proxy`, is reported with the clean stop command instead of a kill. Pass `--force` to signal those anyway. Databases and other shared daemons (`postgres`, `redis-server`, `sshd`, …) need `--yes`, or an interactive confirmation when stdin is a terminal.
+It will not signal pid 1, its own process, an ancestor, its own process group, or the session leader process itself. Background servers spawned in a non-interactive shell that share the shell's process group or session ID are still freed safely by signaling only their subtree PIDs. Another user's process, and anything supervised by systemd, pm2, or `docker-proxy`, is reported with the clean stop command instead of a kill. Pass `--force` to signal those anyway (if a supervisor respawns the listener, `whose` reports the respawn). Databases and other shared daemons (`postgres`, `redis-server`, `sshd`, …) need `--yes`, or an interactive confirmation when stdin is a terminal.
 
-Environment values shown next to a process are limited to `PORT`, `HOST`, `NODE_ENV`, `VIRTUAL_ENV`, `VITE_*`, `NEXT_*`, and `DATABASE_URL`. Keys ending in `_KEY`, `_SECRET`, `_TOKEN`, or `_PASSWORD`, plus `DATABASE_URL`, are replaced with `<redacted>` unless `--show-secrets` is set.
+Environment values shown next to a process are limited to `PORT`, `HOST`, `NODE_ENV`, `VIRTUAL_ENV`, `VITE_*`, `NEXT_*`, and `DATABASE_URL`. Secret-shaped keys (`_KEY`, `_SECRET`, `_TOKEN`, `_PASSWORD`, `_PASSWD`, `_PWD`, `_CREDENTIALS`, `_AUTH`, `_DSN`, `_BEARER`, `_JWT`, `_COOKIE`, plus `DATABASE_URL`), URL userinfo (`user:pass@`), command-line secret flags/assignments, and token-shaped arguments (`sk-`, `ghp_`, `xoxb-`, `AKIA`, JWTs, `Authorization: Bearer …`) are replaced with `<redacted>` across CLI, `--json`, kill reports, TUI, dashboard, and MCP unless `--show-secrets` is set.
 
 ### TUI keys
 
@@ -51,7 +51,7 @@ Environment values shown next to a process are limited to `PORT`, `HOST`, `NODE_
 | `/` | filter, `Esc` clears, `Enter` applies |
 | `Enter` | toggle the detail pane |
 | `o` | toggle outbound sockets |
-| `k` then `y` | SIGTERM the selected listener's process group |
+| `k` then `y` | preview and SIGTERM the selected listener's subtree |
 | `q` | quit |
 
 ### Dashboard
@@ -66,8 +66,8 @@ Environment values shown next to a process are limited to `PORT`, `HOST`, `NODE_
 | --- | --- |
 | `whose_port` | Inspect one port or a range. `port` is a number or string. |
 | `whose_list_ports` | Listening sockets grouped by worktree. |
-| `whose_outbound_sockets` | Outbound sockets. Optional `pid`, `process`. |
-| `whose_free_port` | Same subtree policy as `whose kill`. Returns a dry-run plan unless `yes` is true. Supervised targets also need `force`. |
+| `whose_outbound_sockets` | Outbound sockets. Optional `pid`, `process`, `include_inbound`. |
+| `whose_free_port` | Same subtree policy as `whose kill`. Returns a dry-run plan unless `yes` is true. Optional `dry_run`, `grace_ms`. Supervised/other-UID targets are refused unless `WHOSE_MCP_ALLOW_FORCE=1` is set on the server; secrets stay redacted unless `WHOSE_MCP_ALLOW_SECRETS=1` is set. |
 
 ```json
 { "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": { "name": "example", "version": "0" } } }
@@ -123,7 +123,7 @@ src/cli.rs      clap
 - **`idiag_inode` is 32-bit.** Inodes that do not fit are not representable in the classic inet_diag header.
 - **`IPV6_V6ONLY` does not fit in the `u8` extension bitmask** (`INET_DIAG_SKV6ONLY` is bit 10). If the kernel includes the attribute we honor it. Otherwise a socket that appears in both the IPv4 and IPv6 dumps under one inode is treated as dual-stack.
 - **Full `/proc` walk.** The sock_diag dump itself is the fast part (the target is a few milliseconds). Walking every process fd table is what dominates on a machine with a huge process list, and the 50 ms kill poll uses sock_diag only so it does not repeat that walk.
-- **Process group kill.** `SIGTERM` goes to the listener's group, not to one child. A dev runner that shares the group (`npm` in the same group as `node`) receives it too. We do not walk the tree and `SIGKILL` children one by one.
+- **Listener subtree kill.** `SIGTERM` goes to the listener and its descendants (children-first), never to ancestors that happen to share its process group. `killpg` is used only when the group leader is inside that subtree and every member of the group is too.
 - **Same-cgroup containers.** Compose / docker attribution is shown even when `whose` is inside the same container. Kill is allowed there, because the process will not be respawned by the runtime just because it shares a cgroup. systemd, pm2, and `docker-proxy` still block without `--force`.
 - **macOS.** No `tcp_info`. Addresses and pids come from `lsof -F` or `netstat`.
 
