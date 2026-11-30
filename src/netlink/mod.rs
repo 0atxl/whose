@@ -7,9 +7,39 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::Result;
-use crate::model::SocketRec;
+use crate::model::{DestroyEvent, SocketRec};
 
 static FALLBACK_WARNED: AtomicBool = AtomicBool::new(false);
+
+pub struct DestroyListener {
+    #[cfg(target_os = "linux")]
+    inner: Option<linux::LinuxDestroyListener>,
+}
+
+impl DestroyListener {
+    pub fn open() -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            Self {
+                inner: linux::LinuxDestroyListener::open().ok(),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Self {}
+        }
+    }
+
+    pub fn drain(&mut self) -> Vec<DestroyEvent> {
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(inner) = self.inner.as_mut() {
+                return inner.drain();
+            }
+        }
+        Vec::new()
+    }
+}
 
 pub fn list_sockets() -> Result<(Vec<SocketRec>, String)> {
     #[cfg(target_os = "linux")]
@@ -90,6 +120,9 @@ fn merge_pair(mut left: SocketRec, right: SocketRec) -> SocketRec {
     }
     if left.uid == 0 {
         left.uid = right.uid;
+    }
+    if left.cookie == 0 {
+        left.cookie = right.cookie;
     }
     left
 }

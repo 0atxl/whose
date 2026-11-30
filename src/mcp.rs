@@ -8,6 +8,7 @@ use crate::kill::free_port;
 use crate::model::{
     parse_idle_duration, parse_port_spec, KillOpts, ListFilter, OutboundFilter, QueryOpts,
 };
+use crate::session;
 
 const MAX_CONTENT_LENGTH: usize = 4 * 1024 * 1024;
 
@@ -200,6 +201,10 @@ fn call_tool(params: Option<&Value>, policy: McpPolicy) -> std::result::Result<V
             };
             as_json(free_port(spec, kill))?
         }
+        "whose_session" => match args.get("id").and_then(Value::as_str) {
+            Some(id) if !id.trim().is_empty() => as_json(session::load_session(id.trim()))?,
+            _ => as_json(session::list_sessions())?,
+        },
         other => return Err(format!("unknown tool {other}")),
     };
     let text = serde_json::to_string_pretty(&value).map_err(|err| err.to_string())?;
@@ -339,6 +344,16 @@ fn tool_defs(policy: McpPolicy) -> Value {
                 "properties": Value::Object(free_props),
                 "required": ["port"]
             }
+        },
+        {
+            "name": "whose_session",
+            "description": "List recorded `whose run` sessions or inspect one session (processes, ports held, remotes with byte counters, and leftovers). Pass id (or \"latest\"), or omit id to list.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Session ID or \"latest\". Omit to list recorded sessions." }
+                }
+            }
         }
     ])
 }
@@ -469,6 +484,7 @@ mod tests {
         assert!(names.contains(&"whose_list_ports"));
         assert!(names.contains(&"whose_outbound_sockets"));
         assert!(names.contains(&"whose_free_port"));
+        assert!(names.contains(&"whose_session"));
 
         let called = handle_message(
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"whose_list_ports","arguments":{}}}"#,

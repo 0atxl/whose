@@ -11,6 +11,7 @@ use crate::model::{
     parse_idle_duration, parse_port_spec, KillOpts, ListFilter, OutboundFilter, QueryOpts,
 };
 use crate::render;
+use crate::session::{self, RunOpts};
 use crate::tui;
 use crate::web;
 
@@ -92,6 +93,20 @@ pub enum Cmd {
         /// TCP port to bind on 127.0.0.1.
         #[arg(long, default_value_t = 7070)]
         port: u16,
+    },
+    /// Run a command in a tracked session ledger (subreaper + sock_diag + optional CONNECT proxy).
+    Run {
+        /// Start a loopback HTTP/CONNECT proxy (no TLS interception) for exact hostnames.
+        #[arg(long)]
+        proxy: bool,
+        /// Command and arguments to run (pass after `--`).
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+    /// Inspect recorded `whose run` sessions (pass an ID, `latest`, or omit to list).
+    Session {
+        /// Session ID or `latest`. Omit to list recorded sessions.
+        id: Option<String>,
     },
     /// Speak MCP (JSON-RPC 2.0) on stdin and stdout.
     Mcp,
@@ -186,6 +201,31 @@ pub fn run() -> Result<i32> {
             runtime.block_on(web::serve(port))?;
             Ok(0)
         }
+        Some(Cmd::Run { proxy, command }) => session::run_session(&RunOpts {
+            command,
+            proxy,
+            json: cli.json,
+        }),
+        Some(Cmd::Session { id }) => match id {
+            Some(id) => {
+                let report = session::load_session(&id)?;
+                if cli.json {
+                    emit_json(&report)?;
+                } else {
+                    emit(&render::session(&report, color))?;
+                }
+                Ok(0)
+            }
+            None => {
+                let report = session::list_sessions()?;
+                if cli.json {
+                    emit_json(&report)?;
+                } else {
+                    emit(&render::session_list(&report, color))?;
+                }
+                Ok(0)
+            }
+        },
         Some(Cmd::Mcp) => {
             mcp::run_stdio()?;
             Ok(0)
@@ -266,6 +306,32 @@ mod tests {
         let cli = Cli::try_parse_from(["whose", "ls", "--idle", "30m"]).unwrap();
         match cli.command {
             Some(Cmd::Ls { idle }) => assert_eq!(idle.as_deref(), Some("30m")),
+            other => panic!("unexpected {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "whose",
+            "run",
+            "--proxy",
+            "--",
+            "node",
+            "server.js",
+            "--port",
+            "3000",
+        ])
+        .unwrap();
+        match cli.command {
+            Some(Cmd::Run { proxy, command }) => {
+                assert!(proxy);
+                assert_eq!(command, vec!["node", "server.js", "--port", "3000"]);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from(["whose", "session", "latest", "--json"]).unwrap();
+        assert!(cli.json);
+        match cli.command {
+            Some(Cmd::Session { id }) => assert_eq!(id.as_deref(), Some("latest")),
             other => panic!("unexpected {other:?}"),
         }
 

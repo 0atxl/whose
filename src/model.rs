@@ -244,6 +244,8 @@ pub struct SocketRec {
     pub remote_port: u16,
     pub uid: u32,
     pub inode: u64,
+    /// Kernel 64-bit socket cookie (`inet_diag_sockid.idiag_cookie`), 0 if unavailable.
+    pub cookie: u64,
     pub v6only: Option<bool>,
     /// Same inode was returned by both the IPv4 and IPv6 dumps.
     pub seen_both_families: bool,
@@ -271,6 +273,7 @@ impl SocketRec {
             remote_port,
             uid: 0,
             inode: 0,
+            cookie: 0,
             v6only: None,
             seen_both_families: false,
             tcp: None,
@@ -684,6 +687,119 @@ pub struct UnmappedListen {
     pub protocol: Proto,
     pub uid: u32,
     pub local: String,
+}
+
+/// A socket destruction broadcast received from `SKNLGRP_INET*_DESTROY`.
+/// Note: kernel destroy broadcasts set `uid=0` and `inode=0`, so attribution
+/// must join on `cookie` against sockets previously seen in the session tree.
+#[derive(Debug, Clone)]
+pub struct DestroyEvent {
+    pub cookie: u64,
+    pub tcp: Option<TcpStats>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionProcess {
+    pub pid: u32,
+    pub ppid: u32,
+    pub start_ticks: u64,
+    pub comm: String,
+    pub cmdline: String,
+    pub first_seen: String,
+    pub last_seen: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionPort {
+    pub protocol: String,
+    pub local: String,
+    pub port: u16,
+    pub pid: u32,
+    pub comm: String,
+    pub first_seen: String,
+    pub last_seen: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionRemote {
+    pub protocol: String,
+    pub remote: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comm: Option<String>,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub via_proxy: bool,
+    pub bypassed_proxy: bool,
+    pub first_seen: String,
+    pub last_seen: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionLeftoverProcess {
+    pub pid: u32,
+    pub start_ticks: u64,
+    pub comm: String,
+    pub cmdline: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionLeftoverPort {
+    pub protocol: String,
+    pub local: String,
+    pub port: u16,
+    pub pid: u32,
+    pub comm: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_status: Option<String>,
+    pub kill_command: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionReport {
+    pub id: String,
+    pub command: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    pub started_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub proxy_enabled: bool,
+    pub processes: Vec<SessionProcess>,
+    pub ports: Vec<SessionPort>,
+    pub remotes: Vec<SessionRemote>,
+    pub leftover_processes: Vec<SessionLeftoverProcess>,
+    pub leftover_ports: Vec<SessionLeftoverPort>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionListEntry {
+    pub id: String,
+    pub command: Vec<String>,
+    pub started_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub proxy_enabled: bool,
+    pub process_count: usize,
+    pub port_count: usize,
+    pub remote_count: usize,
+    pub leftover_port_count: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionListReport {
+    pub state_dir: String,
+    pub sessions: Vec<SessionListEntry>,
 }
 
 /// Parsed identity used by the kill policy. Pure so the rules can be tested

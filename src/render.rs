@@ -2,7 +2,7 @@ use owo_colors::OwoColorize;
 
 use crate::model::{
     format_bytes, format_idle_ms, FlowReport, FreeReport, InspectReport, ListenReport,
-    OutboundReport, OwnerReport, PortReport,
+    OutboundReport, OwnerReport, PortReport, SessionListReport, SessionReport,
 };
 
 enum Tone {
@@ -302,4 +302,143 @@ fn flow_line(flow: &FlowReport, color: bool) -> String {
         flow.remote,
         stats
     )
+}
+
+pub fn session_list(report: &SessionListReport, color: bool) -> String {
+    if report.sessions.is_empty() {
+        return format!("no sessions recorded in {}", report.state_dir);
+    }
+    let mut lines = Vec::new();
+    for entry in &report.sessions {
+        let exit = entry
+            .exit_code
+            .map(|c| format!("exit {c}"))
+            .unwrap_or_else(|| "running".to_string());
+        let proxy = if entry.proxy_enabled { " [proxy]" } else { "" };
+        let leftovers = if entry.leftover_port_count > 0 {
+            format!(
+                "  {}",
+                paint(
+                    color,
+                    &format!("{} leftover port(s)", entry.leftover_port_count),
+                    Tone::Warn
+                )
+            )
+        } else {
+            String::new()
+        };
+        lines.push(format!(
+            "{}  {}  procs {}  ports {}  remotes {}{proxy}{leftovers}  {}",
+            paint(color, &entry.id, Tone::Port),
+            exit,
+            entry.process_count,
+            entry.port_count,
+            entry.remote_count,
+            entry.command.join(" ")
+        ));
+    }
+    lines.join("\n")
+}
+
+pub fn session(report: &SessionReport, color: bool) -> String {
+    let mut lines = Vec::new();
+    let exit = report
+        .exit_code
+        .map(|c| format!("exit {c}"))
+        .unwrap_or_else(|| "running".to_string());
+    let proxy = if report.proxy_enabled {
+        "  proxy on"
+    } else {
+        ""
+    };
+    lines.push(format!(
+        "{}  {}  {}{proxy}",
+        paint(color, &report.id, Tone::Port),
+        exit,
+        report.command.join(" ")
+    ));
+    if let Some(cwd) = &report.cwd {
+        lines.push(format!("  cwd     {cwd}"));
+    }
+    lines.push(format!(
+        "  started {}  ended {}",
+        report.started_at,
+        report.ended_at.as_deref().unwrap_or("running")
+    ));
+    if !report.processes.is_empty() {
+        lines.push(format!("  processes ({})", report.processes.len()));
+        for proc in &report.processes {
+            lines.push(format!(
+                "    pid {} (ppid {}) {}  {}",
+                proc.pid, proc.ppid, proc.comm, proc.cmdline
+            ));
+        }
+    }
+    if !report.ports.is_empty() {
+        lines.push(format!("  ports ({})", report.ports.len()));
+        for port in &report.ports {
+            lines.push(format!(
+                "    {} {}  pid {} {}  ({} .. {})",
+                port.protocol, port.local, port.pid, port.comm, port.first_seen, port.last_seen
+            ));
+        }
+    }
+    if !report.remotes.is_empty() {
+        lines.push(format!("  remotes ({})", report.remotes.len()));
+        for remote in &report.remotes {
+            let dest = match &remote.host {
+                Some(host) => format!("{host}:{} ({})", remote.port, remote.remote),
+                None => remote.remote.clone(),
+            };
+            let tag = if remote.via_proxy {
+                " [proxy]"
+            } else if remote.bypassed_proxy {
+                " [bypassed-proxy]"
+            } else {
+                ""
+            };
+            let who = match (remote.pid, remote.comm.as_deref()) {
+                (Some(pid), Some(comm)) => format!("  pid {pid} {comm}"),
+                _ => String::new(),
+            };
+            lines.push(format!(
+                "    {} {}  sent {}  recv {}{tag}{who}",
+                remote.protocol,
+                dest,
+                format_bytes(remote.bytes_sent),
+                format_bytes(remote.bytes_received)
+            ));
+        }
+    }
+    if !report.leftover_processes.is_empty() || !report.leftover_ports.is_empty() {
+        lines.push(paint(
+            color,
+            &format!(
+                "  leftovers: {} process(es), {} port(s)",
+                report.leftover_processes.len(),
+                report.leftover_ports.len()
+            ),
+            Tone::Warn,
+        ));
+        for proc in &report.leftover_processes {
+            lines.push(format!(
+                "    pid {} {}  {}",
+                proc.pid, proc.comm, proc.cmdline
+            ));
+        }
+        for port in &report.leftover_ports {
+            let idle = if let Some(ms) = port.idle_ms {
+                format!("idle {}", format_idle_ms(ms))
+            } else if port.idle_status.as_deref() == Some("no_clients") {
+                "no clients".to_string()
+            } else {
+                String::new()
+            };
+            lines.push(format!(
+                "    {} {}  pid {} {}  {}  -> {}",
+                port.protocol, port.local, port.pid, port.comm, idle, port.kill_command
+            ));
+        }
+    }
+    lines.join("\n")
 }

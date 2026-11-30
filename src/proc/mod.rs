@@ -1,7 +1,9 @@
 mod parse;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -132,6 +134,103 @@ pub fn fill_details(proc: &mut ProcessRec) {
         proc.cgroup = read_text(&format!("/proc/{pid}/cgroup"));
     }
     proc.details = true;
+}
+
+/// Fast session-scoped `/proc` snapshot: walks only own-UID stat entries to
+/// find every live descendant of `root_pid` (excluding `root_pid` itself), then
+/// reads `/proc/<pid>/fd` and command lines ONLY for those session processes.
+#[derive(Debug, Clone)]
+pub struct SubtreeProcess {
+    pub pid: u32,
+    pub ppid: u32,
+    pub start_ticks: u64,
+    pub comm: String,
+    pub args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SubtreeSnap {
+    pub procs: HashMap<u32, SubtreeProcess>,
+    pub inodes: HashMap<u64, Vec<u32>>,
+}
+
+pub fn scan_subtree(root_pid: u32) -> SubtreeSnap {
+    if !Path::new("/proc/self").exists() {
+        return SubtreeSnap::default();
+    }
+    let my_uid = nix::unistd::geteuid().as_raw();
+    let Ok(dir) = fs::read_dir("/proc") else {
+        return SubtreeSnap::default();
+    };
+    let mut stats: HashMap<u32, StatFields> = HashMap::new();
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for entry in dir.flatten() {
+        let name = entry.file_name();
+        let Some(text) = name.to_str() else {
+            continue;
+        };
+        let Ok(pid) = text.parse::<u32>() else {
+            continue;
+        };
+        if pid == 0 {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.uid() != my_uid {
+                continue;
+            }
+        }
+        let Some(stat) = read_stat_file(pid) else {
+            continue;
+        };
+        children.entry(stat.ppid).or_default().push(pid);
+        stats.insert(pid, stat);
+    }
+    let mut seen = HashSet::new();
+    let mut queue = Vec::new();
+    if let Some(direct) = children.get(&root_pid) {
+        for pid in direct {
+            if seen.insert(*pid) {
+                queue.push(*pid);
+            }
+        }
+    }
+    let mut head = 0;
+    while head < queue.len() {
+        let pid = queue[head];
+        head += 1;
+        if let Some(kids) = children.get(&pid) {
+            for kid in kids {
+                if seen.insert(*kid) {
+                    queue.push(*kid);
+                }
+            }
+        }
+    }
+    let mut procs = HashMap::new();
+    let mut inodes: HashMap<u64, Vec<u32>> = HashMap::new();
+    for pid in queue {
+        let Some(stat) = stats.remove(&pid) else {
+            continue;
+        };
+        collect_inodes(pid, &mut inodes);
+        let args = split_cmdline(&read_bytes(&format!("/proc/{pid}/cmdline")));
+        procs.insert(
+            pid,
+            SubtreeProcess {
+                pid,
+                ppid: stat.ppid,
+                start_ticks: stat.start_ticks,
+                comm: stat.comm,
+                args,
+            },
+        );
+    }
+    SubtreeSnap { procs, inodes }
 }
 
 /// Read one process, including environ. Used by tests and by callers that

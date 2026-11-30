@@ -14,6 +14,7 @@ mod netlink;
 mod outbound;
 mod proc;
 mod render;
+mod session;
 mod tui;
 mod web;
 
@@ -26,8 +27,10 @@ pub use kill::free_port;
 pub use model::{
     parse_idle_duration, parse_port_spec, FlowReport, FreeReport, InspectReport, KillOpts,
     ListFilter, ListenReport, OutboundFilter, OutboundReport, PortReport, PortSpec, QueryOpts,
+    SessionListEntry, SessionListReport, SessionReport,
 };
 pub use proc::load_process;
+pub use session::{list_sessions, load_session, run_session, RunOpts};
 
 pub fn run() -> Result<i32> {
     cli::run()

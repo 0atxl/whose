@@ -29,6 +29,10 @@ whose outbound --pid 4242
 whose outbound --proc node
 whose kill :3000            # SIGTERM the listener subtree, then SIGKILL if needed
 whose free :3000 --yes      # alias of kill; --yes confirms shared daemons
+whose run -- claude         # session ledger: spawned procs, ports, remotes, leftovers
+whose run --proxy -- claude # opt-in loopback CONNECT proxy for exact hostnames (no TLS MITM)
+whose session               # list recorded sessions
+whose session latest --json # inspect a recorded session as JSON
 whose watch                 # live TUI (alias: whose tui)
 whose serve --port 7070     # 127.0.0.1 dashboard
 whose mcp                   # stdio MCP server
@@ -55,6 +59,14 @@ Environment values shown next to a process are limited to `PORT`, `HOST`, `NODE_
 | `k` then `y` | preview and SIGTERM the selected listener's subtree |
 | `q` | quit |
 
+### Session ledger (`whose run`)
+
+`whose run -- <cmd...>` runs `<cmd>` as a child subreaper (`PR_SET_CHILD_SUBREAPER`), exports `WHOSE_SESSION=<id>`, forwards `SIGINT`/`SIGTERM`/`SIGHUP` and the child's exit code, and records a redacted JSONL session file (`0600` permissions) under `$XDG_STATE_HOME/whose/sessions/` (auto-pruned after 100 sessions or 30 days).
+
+- By default, `whose run` does not inject proxy environment variables: it polls the session's own `/proc` subtree and `NETLINK_SOCK_DIAG` at ~30 ms to attribute open sockets (`cookie → pid`) and joins `SKNLGRP_INET*_DESTROY` multicast broadcasts by 64-bit socket cookie to capture exact final `tcp_info` byte counters.
+- Pass `--proxy` to opt into a loopback HTTP/CONNECT proxy (`HTTP_PROXY`/`HTTPS_PROXY`, `NO_PROXY=localhost,127.0.0.1,::1`) for exact hostnames without TLS interception. Flows that ignore proxy env vars are still recorded via sock_diag and marked `bypassed_proxy: true`. (Tools like `egress-tap` and `Kilobat` take proxy-first or macOS-native approaches; `whose run` combines unprivileged Linux sock_diag telemetry with an opt-in CONNECT proxy.)
+- On exit, `whose run` prints any surviving descendants, ports still held, their idle time, and the exact `whose kill` command — it never kills leftovers automatically.
+
 ### Dashboard
 
 `whose serve` binds **127.0.0.1 only** and serves a single HTML page that polls `/api/topology`. Also available: `/api/ports`, `/api/outbound`.
@@ -69,6 +81,7 @@ Environment values shown next to a process are limited to `PORT`, `HOST`, `NODE_
 | `whose_list_ports` | Listening sockets grouped by worktree. |
 | `whose_outbound_sockets` | Outbound sockets. Optional `pid`, `process`, `include_inbound`. |
 | `whose_free_port` | Same subtree policy as `whose kill`. Returns a dry-run plan unless `yes` is true. Optional `dry_run`, `grace_ms`. Supervised/other-UID targets are refused unless `WHOSE_MCP_ALLOW_FORCE=1` is set on the server; secrets stay redacted unless `WHOSE_MCP_ALLOW_SECRETS=1` is set. |
+| `whose_session` | List recorded `whose run` sessions or inspect one by `id` (or `"latest"`). |
 
 ```json
 { "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": { "name": "example", "version": "0" } } }

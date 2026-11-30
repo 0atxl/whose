@@ -14,7 +14,106 @@ use netlink_sys::{protocols::NETLINK_SOCK_DIAG, Socket, SocketAddr};
 
 use super::parse::parse_tcp_info;
 use crate::error::{Error, Result};
-use crate::model::{Family, Proto, SockState, SocketRec};
+use crate::model::{DestroyEvent, Family, Proto, SockState, SocketRec};
+
+const SOL_NETLINK: libc::c_int = 270;
+const NETLINK_ADD_MEMBERSHIP: libc::c_int = 1;
+// From include/uapi/linux/sock_diag.h (`enum sknetlink_groups`).
+const SKNLGRP_INET_TCP_DESTROY: u32 = 1;
+const SKNLGRP_INET_UDP_DESTROY: u32 = 2;
+const SKNLGRP_INET6_TCP_DESTROY: u32 = 3;
+const SKNLGRP_INET6_UDP_DESTROY: u32 = 4;
+
+pub struct LinuxDestroyListener {
+    socket: Socket,
+    recv_buf: Vec<u8>,
+}
+
+impl LinuxDestroyListener {
+    pub fn open() -> Result<Self> {
+        let mut socket = Socket::new(NETLINK_SOCK_DIAG)
+            .map_err(|err| Error::new(format!("open destroy sock_diag: {err}")))?;
+        socket
+            .bind_auto()
+            .map_err(|err| Error::new(format!("bind destroy netlink: {err}")))?;
+        let _ = socket.set_rx_buf_sz(1 << 20);
+        socket
+            .set_non_blocking(true)
+            .map_err(|err| Error::new(format!("nonblocking destroy netlink: {err}")))?;
+        let fd = socket.as_raw_fd();
+        let mut subscribed = 0usize;
+        for group in [
+            SKNLGRP_INET_TCP_DESTROY,
+            SKNLGRP_INET_UDP_DESTROY,
+            SKNLGRP_INET6_TCP_DESTROY,
+            SKNLGRP_INET6_UDP_DESTROY,
+        ] {
+            let rc = unsafe {
+                libc::setsockopt(
+                    fd,
+                    SOL_NETLINK,
+                    NETLINK_ADD_MEMBERSHIP,
+                    &group as *const u32 as *const libc::c_void,
+                    std::mem::size_of::<u32>() as libc::socklen_t,
+                )
+            };
+            if rc == 0 {
+                subscribed += 1;
+            }
+        }
+        if subscribed == 0 {
+            return Err(Error::new("could not join any sock_diag destroy group"));
+        }
+        Ok(Self {
+            socket,
+            recv_buf: vec![0u8; 256 * 1024],
+        })
+    }
+
+    pub fn drain(&mut self) -> Vec<DestroyEvent> {
+        let mut events = Vec::new();
+        for _ in 0..64 {
+            let size = match self.socket.recv(&mut &mut self.recv_buf[..], 0) {
+                Ok(0) => break,
+                Ok(size) => size,
+                Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                Err(err) if err.raw_os_error() == Some(libc::EINTR) => continue,
+                Err(_) => break,
+            };
+            let mut offset = 0usize;
+            while offset + 16 <= size {
+                let Ok(message) =
+                    NetlinkMessage::<SockDiagMessage>::deserialize(&self.recv_buf[offset..size])
+                else {
+                    break;
+                };
+                let len = message.header.length as usize;
+                if len < 16 {
+                    break;
+                }
+                if let NetlinkPayload::InnerMessage(SockDiagMessage::InetResponse(response)) =
+                    message.payload
+                {
+                    let mut tcp = None;
+                    for nla in &response.nlas {
+                        if let Nla::TcpInfo(bytes) = nla {
+                            tcp = parse_tcp_info(bytes);
+                        }
+                    }
+                    let cookie = u64::from_ne_bytes(response.header.socket_id.cookie);
+                    if cookie != 0 {
+                        events.push(DestroyEvent { cookie, tcp });
+                    }
+                }
+                offset += align(len);
+                if offset > size {
+                    break;
+                }
+            }
+        }
+        events
+    }
+}
 
 pub fn dump_sockets() -> Result<Vec<SocketRec>> {
     let mut last = Error::new("sock_diag dump produced no result");
@@ -244,6 +343,7 @@ fn convert(
     );
     sock.uid = header.uid;
     sock.inode = u64::from(header.inode);
+    sock.cookie = u64::from_ne_bytes(id.cookie);
     sock.v6only = v6only;
     sock.tcp = tcp;
     let _ = proto;
