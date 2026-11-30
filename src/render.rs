@@ -1,8 +1,8 @@
 use owo_colors::OwoColorize;
 
 use crate::model::{
-    format_bytes, FlowReport, FreeReport, InspectReport, ListenReport, OutboundReport, OwnerReport,
-    PortReport,
+    format_bytes, format_idle_ms, FlowReport, FreeReport, InspectReport, ListenReport,
+    OutboundReport, OwnerReport, PortReport,
 };
 
 enum Tone {
@@ -136,9 +136,16 @@ fn port_block(port: &PortReport, color: bool) -> String {
     for owner in &port.owners {
         lines.extend(owner_lines(owner, color));
     }
+    if let Some(activity) = listener_activity_line(port) {
+        lines.push(format!("  {}", paint(color, &activity, Tone::Dim)));
+    }
     if let Some(tcp) = &port.tcp {
+        let sent = tcp
+            .bytes_sent
+            .map(|n| format!("  sent {}", format_bytes(n)))
+            .unwrap_or_default();
         lines.push(format!(
-            "  tcp   rtt {:.2} ms  retrans {}  acked {}  recv {}",
+            "  tcp   rtt {:.2} ms  retrans {}  acked {}  recv {}{sent}",
             tcp.rtt_ms,
             tcp.total_retrans,
             format_bytes(tcp.bytes_acked),
@@ -160,7 +167,46 @@ fn port_line(port: &PortReport, color: bool) -> String {
         .first()
         .map(|owner| format!("pid {} {}", owner.pid, owner.comm))
         .unwrap_or_else(|| format!("uid {} {}", port.uid, port.owner_status));
-    format!("{head}  {owner}  {}", port.exposure)
+    let idle = idle_badge(port)
+        .map(|tag| format!("  {}", paint(color, &tag, Tone::Dim)))
+        .unwrap_or_default();
+    format!("{head}  {owner}  {}{idle}", port.exposure)
+}
+
+fn idle_badge(port: &PortReport) -> Option<String> {
+    if let Some(ms) = port.idle_ms {
+        return Some(format!("idle {}", format_idle_ms(ms)));
+    }
+    if port.idle_status.as_deref() == Some("no_clients") {
+        if let Some(owner) = port.owners.first() {
+            return Some(format!("no clients (up {})", owner.uptime));
+        }
+        return Some("no clients".to_string());
+    }
+    None
+}
+
+fn listener_activity_line(port: &PortReport) -> Option<String> {
+    let clients = port.active_clients?;
+    if clients == 0 {
+        let up = port
+            .owners
+            .first()
+            .map(|owner| format!(" (up {})", owner.uptime))
+            .unwrap_or_default();
+        return Some(format!("idle  no clients{up}"));
+    }
+    let mut parts = vec![format!("clients {clients}")];
+    if let Some(ms) = port.idle_ms {
+        parts.push(format!("idle {}", format_idle_ms(ms)));
+    }
+    if let Some(sent) = port.bytes_sent {
+        parts.push(format!("sent {}", format_bytes(sent)));
+    }
+    if let Some(recv) = port.bytes_received {
+        parts.push(format!("recv {}", format_bytes(recv)));
+    }
+    Some(format!("flow  {}", parts.join("  ")))
 }
 
 fn owner_lines(owner: &OwnerReport, color: bool) -> Vec<String> {
@@ -226,11 +272,21 @@ fn flow_line(flow: &FlowReport, color: bool) -> String {
         flow.bytes_acked,
         flow.bytes_received,
     ) {
-        (Some(rtt), Some(retrans), Some(acked), Some(recv)) => format!(
-            "rtt {rtt:.2} ms  retrans {retrans}  acked {}  recv {}",
-            format_bytes(acked),
-            format_bytes(recv)
-        ),
+        (Some(rtt), Some(retrans), Some(acked), Some(recv)) => {
+            let sent = flow
+                .bytes_sent
+                .map(|n| format!("  sent {}", format_bytes(n)))
+                .unwrap_or_default();
+            let idle = flow
+                .idle_ms
+                .map(|ms| format!("  idle {}", format_idle_ms(ms)))
+                .unwrap_or_default();
+            format!(
+                "rtt {rtt:.2} ms  retrans {retrans}  acked {}  recv {}{sent}{idle}",
+                format_bytes(acked),
+                format_bytes(recv)
+            )
+        }
         _ => "tcp_info unavailable".to_string(),
     };
     let state_tone = if flow.state == "CLOSE_WAIT" {

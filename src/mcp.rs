@@ -2,10 +2,12 @@ use std::io::{self, BufRead, BufReader, Write};
 
 use serde_json::{json, Value};
 
-use crate::engine::{inspect_ports, list_listening, outbound_report};
+use crate::engine::{inspect_ports, list_listening_filtered, outbound_report};
 use crate::error::{Error, Result};
 use crate::kill::free_port;
-use crate::model::{parse_port_spec, KillOpts, OutboundFilter, QueryOpts};
+use crate::model::{
+    parse_idle_duration, parse_port_spec, KillOpts, ListFilter, OutboundFilter, QueryOpts,
+};
 
 const MAX_CONTENT_LENGTH: usize = 4 * 1024 * 1024;
 
@@ -152,7 +154,14 @@ fn call_tool(params: Option<&Value>, policy: McpPolicy) -> std::result::Result<V
             let spec = port_from_args(&args)?;
             as_json(inspect_ports(spec, &opts))?
         }
-        "whose_list_ports" => as_json(list_listening(&opts))?,
+        "whose_list_ports" => {
+            let idle_min = args
+                .get("idle")
+                .and_then(Value::as_str)
+                .map(|raw| parse_idle_duration(raw).map_err(|err| err.to_string()))
+                .transpose()?;
+            as_json(list_listening_filtered(&ListFilter { idle_min }, &opts))?
+        }
         "whose_outbound_sockets" => {
             let filter = OutboundFilter {
                 pid: args.get("pid").and_then(Value::as_u64).map(|v| v as u32),
@@ -266,6 +275,10 @@ fn tool_defs(policy: McpPolicy) -> Value {
         json!({ "description": "Port number, :port, or start-end range" }),
     );
     let mut list_props = serde_json::Map::new();
+    list_props.insert(
+        "idle".to_string(),
+        json!({ "type": "string", "description": "Optional minimum idle duration filter (e.g. 30m, 2h, 90s)" }),
+    );
     let mut outbound_props = serde_json::Map::new();
     outbound_props.insert("pid".to_string(), json!({ "type": "integer" }));
     outbound_props.insert("process".to_string(), json!({ "type": "string" }));

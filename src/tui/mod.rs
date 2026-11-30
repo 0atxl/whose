@@ -16,7 +16,9 @@ use ratatui::Terminal;
 use crate::engine::topology;
 use crate::error::{Error, Result};
 use crate::kill::free_port;
-use crate::model::{format_bytes, parse_port_spec, KillOpts, ProcessNode, QueryOpts, Topology};
+use crate::model::{
+    format_bytes, format_idle_ms, parse_port_spec, KillOpts, ProcessNode, QueryOpts, Topology,
+};
 
 struct Row {
     label: String,
@@ -262,9 +264,20 @@ fn rows_of(app: &App) -> Vec<Row> {
             } else {
                 for listen in &process.listens {
                     let warning = listen.warning.as_deref().unwrap_or("");
+                    let idle = if let Some(ms) = listen.idle_ms {
+                        format!("  idle {}", format_idle_ms(ms))
+                    } else if listen.idle_status.as_deref() == Some("no_clients") {
+                        if process.uptime.is_empty() {
+                            "  no clients".to_string()
+                        } else {
+                            format!("  no clients (up {})", process.uptime)
+                        }
+                    } else {
+                        String::new()
+                    };
                     rows.push(Row {
                         label: format!(
-                            "{}  :{} {} {} {} pid {}",
+                            "{}  :{} {} {} {} pid {}{idle}",
                             project.label,
                             listen.port,
                             listen.protocol,

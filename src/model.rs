@@ -189,6 +189,17 @@ pub struct TcpStats {
     pub total_retrans: u32,
     pub bytes_acked: u64,
     pub bytes_received: u64,
+    pub bytes_sent: Option<u64>,
+    pub last_data_sent_ms: u32,
+    pub last_data_recv_ms: u32,
+    pub last_ack_recv_ms: u32,
+}
+
+impl TcpStats {
+    /// Milliseconds since the most recent data was sent or received on this socket.
+    pub fn idle_ms(&self) -> u64 {
+        u64::from(self.last_data_recv_ms.min(self.last_data_sent_ms))
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -198,6 +209,11 @@ pub struct TcpInfoOut {
     pub total_retrans: u32,
     pub bytes_acked: u64,
     pub bytes_received: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes_sent: Option<u64>,
+    pub last_data_sent_ms: u32,
+    pub last_data_recv_ms: u32,
+    pub last_ack_recv_ms: u32,
 }
 
 impl From<&TcpStats> for TcpInfoOut {
@@ -208,6 +224,10 @@ impl From<&TcpStats> for TcpInfoOut {
             total_retrans: value.total_retrans,
             bytes_acked: value.bytes_acked,
             bytes_received: value.bytes_received,
+            bytes_sent: value.bytes_sent,
+            last_data_sent_ms: value.last_data_sent_ms,
+            last_data_recv_ms: value.last_data_recv_ms,
+            last_ack_recv_ms: value.last_ack_recv_ms,
         }
     }
 }
@@ -375,6 +395,22 @@ impl Default for KillOpts {
 }
 
 #[derive(Debug, Clone, Default)]
+pub struct ListFilter {
+    /// Only include listeners idle for at least this duration (exact kernel
+    /// `idle_ms` across accepted sockets, or `no_clients` with uptime >= threshold).
+    pub idle_min: Option<std::time::Duration>,
+}
+
+pub fn parse_idle_duration(raw: &str) -> Result<std::time::Duration> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return Err(Error::new("empty idle duration"));
+    }
+    humantime::parse_duration(text)
+        .map_err(|err| Error::new(format!("invalid duration {text}: {err}")))
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct OutboundFilter {
     pub pid: Option<u32>,
     pub process: Option<String>,
@@ -454,10 +490,22 @@ pub struct PortReport {
     pub inode: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub v6only: Option<bool>,
-    /// `known`, `unknown` (our uid, no `/proc` fd), or `other-uid`.
+    /// `known`, `unknown (no /proc access)`, or `other-uid`.
     pub owner_status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tcp: Option<TcpInfoOut>,
+    /// Minimum kernel idle time (ms) across accepted TCP sockets for this listener.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_ms: Option<u64>,
+    /// `"active"` when clients are connected, `"no_clients"` for a TCP listener with none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_clients: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes_sent: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes_received: Option<u64>,
     pub owners: Vec<OwnerReport>,
 }
 
@@ -505,6 +553,10 @@ pub struct FlowReport {
     pub bytes_acked: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bytes_received: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes_sent: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -577,6 +629,16 @@ pub struct PortBrief {
     pub warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tcp: Option<TcpInfoOut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_clients: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes_sent: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes_received: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -658,6 +720,36 @@ pub fn format_bytes(bytes: u64) -> String {
 
 pub fn format_uptime(secs: u64) -> String {
     humantime::format_duration(std::time::Duration::from_secs(secs)).to_string()
+}
+
+pub fn format_idle_ms(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    if total_secs < 60 {
+        return format!("{total_secs}s");
+    }
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    if mins < 60 {
+        if secs == 0 {
+            return format!("{mins}m");
+        }
+        return format!("{mins}m {secs}s");
+    }
+    let hours = mins / 60;
+    let rem_mins = mins % 60;
+    if hours < 24 {
+        if rem_mins == 0 {
+            return format!("{hours}h");
+        }
+        return format!("{hours}h {rem_mins}m");
+    }
+    let days = hours / 24;
+    let rem_hours = hours % 24;
+    if rem_hours == 0 {
+        format!("{days}d")
+    } else {
+        format!("{days}d {rem_hours}h")
+    }
 }
 
 #[cfg(test)]
@@ -749,5 +841,26 @@ mod tests {
             "unknown (no /proc access) uid 1000"
         );
         assert!(!unknown_owner_group(1000).contains("uid 0"));
+    }
+
+    #[test]
+    fn formats_and_parses_idle_durations() {
+        assert_eq!(format_idle_ms(500), "0s");
+        assert_eq!(format_idle_ms(45_000), "45s");
+        assert_eq!(format_idle_ms(14 * 60 * 1000), "14m");
+        assert_eq!(format_idle_ms((14 * 60 + 3) * 1000), "14m 3s");
+        assert_eq!(format_idle_ms((2 * 3600 + 15 * 60) * 1000), "2h 15m");
+        assert_eq!(format_idle_ms((3 * 86400 + 4 * 3600) * 1000), "3d 4h");
+
+        assert_eq!(
+            parse_idle_duration("30m").unwrap(),
+            std::time::Duration::from_secs(1800)
+        );
+        assert_eq!(
+            parse_idle_duration("1500ms").unwrap(),
+            std::time::Duration::from_millis(1500)
+        );
+        assert!(parse_idle_duration("").is_err());
+        assert!(parse_idle_duration("nope").is_err());
     }
 }

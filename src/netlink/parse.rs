@@ -2,12 +2,26 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use crate::model::{unspecified, Family, Proto, SockState, SocketRec, TcpStats};
 
-/// `INET_DIAG_INFO` is a host-endian copy of `struct tcp_info`.
-/// Offsets match the kernel layout through `tcpi_bytes_received` (136 bytes).
+/// `INET_DIAG_INFO` is a host-endian copy of `struct tcp_info`
+/// (`include/uapi/linux/tcp.h`).
+///
+/// Byte offsets (identical on 32-bit and 64-bit Linux — all `__u64` fields sit
+/// on 8-byte boundaries):
+/// - `tcpi_last_data_sent` @ 44 (`u32`, ms)
+/// - `tcpi_last_data_recv` @ 52 (`u32`, ms)
+/// - `tcpi_last_ack_recv`  @ 56 (`u32`, ms)
+/// - `tcpi_rtt`            @ 68 (`u32`, us)
+/// - `tcpi_total_retrans`  @ 100 (`u32`)
+/// - `tcpi_bytes_acked`    @ 120 (`u64`, requires len >= 128)
+/// - `tcpi_bytes_received` @ 128 (`u64`, requires len >= 136)
+/// - `tcpi_bytes_sent`     @ 200 (`u64`, requires len >= 208)
 pub fn parse_tcp_info(bytes: &[u8]) -> Option<TcpStats> {
     if bytes.len() < 104 {
         return None;
     }
+    let last_data_sent_ms = read_u32(bytes, 44)?;
+    let last_data_recv_ms = read_u32(bytes, 52)?;
+    let last_ack_recv_ms = read_u32(bytes, 56)?;
     let rtt_us = read_u32(bytes, 68)?;
     let total_retrans = read_u32(bytes, 100)?;
     let bytes_acked = if bytes.len() >= 128 {
@@ -20,11 +34,20 @@ pub fn parse_tcp_info(bytes: &[u8]) -> Option<TcpStats> {
     } else {
         0
     };
+    let bytes_sent = if bytes.len() >= 208 {
+        Some(read_u64(bytes, 200)?)
+    } else {
+        None
+    };
     Some(TcpStats {
         rtt_us,
         total_retrans,
         bytes_acked,
         bytes_received,
+        bytes_sent,
+        last_data_sent_ms,
+        last_data_recv_ms,
+        last_ack_recv_ms,
     })
 }
 
@@ -422,17 +445,33 @@ mod tests {
 
     #[test]
     fn tcp_info_offsets() {
-        let mut buf = vec![0u8; 136];
-        buf[68..72].copy_from_slice(&1_500u32.to_ne_bytes());
-        buf[100..104].copy_from_slice(&3u32.to_ne_bytes());
-        buf[120..128].copy_from_slice(&1_000u64.to_ne_bytes());
-        buf[128..136].copy_from_slice(&2_000u64.to_ne_bytes());
-        let info = parse_tcp_info(&buf).unwrap();
+        let mut short = vec![0u8; 136];
+        short[44..48].copy_from_slice(&420u32.to_ne_bytes());
+        short[52..56].copy_from_slice(&900u32.to_ne_bytes());
+        short[56..60].copy_from_slice(&410u32.to_ne_bytes());
+        short[68..72].copy_from_slice(&1_500u32.to_ne_bytes());
+        short[100..104].copy_from_slice(&3u32.to_ne_bytes());
+        short[120..128].copy_from_slice(&1_000u64.to_ne_bytes());
+        short[128..136].copy_from_slice(&2_000u64.to_ne_bytes());
+        let info = parse_tcp_info(&short).unwrap();
+        assert_eq!(info.last_data_sent_ms, 420);
+        assert_eq!(info.last_data_recv_ms, 900);
+        assert_eq!(info.last_ack_recv_ms, 410);
+        assert_eq!(info.idle_ms(), 420);
         assert_eq!(info.rtt_us, 1_500);
         assert_eq!(info.total_retrans, 3);
         assert_eq!(info.bytes_acked, 1_000);
         assert_eq!(info.bytes_received, 2_000);
+        assert_eq!(info.bytes_sent, None);
         assert!(parse_tcp_info(&[0u8; 16]).is_none());
+
+        let mut full = vec![0u8; 208];
+        full[..136].copy_from_slice(&short);
+        full[200..208].copy_from_slice(&8_192u64.to_ne_bytes());
+        let info = parse_tcp_info(&full).unwrap();
+        assert_eq!(info.bytes_sent, Some(8_192));
+        assert_eq!(info.last_data_sent_ms, 420);
+        assert_eq!(info.last_data_recv_ms, 900);
     }
 
     #[test]

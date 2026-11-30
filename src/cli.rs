@@ -3,11 +3,13 @@ use std::io::{self, IsTerminal, Write};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
-use crate::engine::{inspect_ports, list_listening, outbound_report};
+use crate::engine::{inspect_ports, list_listening_filtered, outbound_report};
 use crate::error::Result;
 use crate::kill::free_port;
 use crate::mcp;
-use crate::model::{parse_port_spec, KillOpts, OutboundFilter, QueryOpts};
+use crate::model::{
+    parse_idle_duration, parse_port_spec, KillOpts, ListFilter, OutboundFilter, QueryOpts,
+};
 use crate::render;
 use crate::tui;
 use crate::web;
@@ -44,7 +46,11 @@ pub struct Cli {
 #[derive(Subcommand, Debug)]
 pub enum Cmd {
     /// List listening TCP and UDP sockets grouped by git worktree.
-    Ls,
+    Ls {
+        /// Only show listeners idle for at least this duration (e.g. `30m`, `2h`, `90s`).
+        #[arg(long, value_name = "DURATION")]
+        idle: Option<String>,
+    },
     /// Outbound sockets with RTT, retransmits, and byte counters.
     Outbound {
         /// Only sockets owned by this pid.
@@ -110,9 +116,12 @@ pub fn run() -> Result<i32> {
                 }
                 Ok(if empty { 1 } else { 0 })
             }
-            None => emit_list(&opts, cli.json, color),
+            None => emit_list(&ListFilter::default(), &opts, cli.json, color),
         },
-        Some(Cmd::Ls) => emit_list(&opts, cli.json, color),
+        Some(Cmd::Ls { idle }) => {
+            let idle_min = idle.as_deref().map(parse_idle_duration).transpose()?;
+            emit_list(&ListFilter { idle_min }, &opts, cli.json, color)
+        }
         Some(Cmd::Outbound {
             pid,
             process,
@@ -184,8 +193,8 @@ pub fn run() -> Result<i32> {
     }
 }
 
-fn emit_list(opts: &QueryOpts, json: bool, color: bool) -> Result<i32> {
-    let report = list_listening(opts)?;
+fn emit_list(filter: &ListFilter, opts: &QueryOpts, json: bool, color: bool) -> Result<i32> {
+    let report = list_listening_filtered(filter, opts)?;
     if json {
         emit_json(&report)?;
     } else {
@@ -253,6 +262,12 @@ mod tests {
 
         let cli = Cli::try_parse_from(["whose", "tui"]).unwrap();
         assert!(matches!(cli.command, Some(Cmd::Watch)));
+
+        let cli = Cli::try_parse_from(["whose", "ls", "--idle", "30m"]).unwrap();
+        match cli.command {
+            Some(Cmd::Ls { idle }) => assert_eq!(idle.as_deref(), Some("30m")),
+            other => panic!("unexpected {other:?}"),
+        }
 
         let cli =
             Cli::try_parse_from(["whose", "outbound", "--pid", "42", "--proc", "node"]).unwrap();

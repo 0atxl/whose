@@ -197,6 +197,7 @@ fn ephemeral_range() -> (u16, u16) {
 
 fn flow_report(sock: &SocketRec, inbound: bool) -> FlowReport {
     let tcp = sock.tcp.as_ref().map(TcpInfoOut::from);
+    let idle_ms = sock.tcp.as_ref().map(|t| t.idle_ms());
     FlowReport {
         protocol: sock.protocol.as_str().to_string(),
         state: sock.state.as_str().to_string(),
@@ -214,6 +215,8 @@ fn flow_report(sock: &SocketRec, inbound: bool) -> FlowReport {
         total_retrans: tcp.as_ref().map(|t| t.total_retrans),
         bytes_acked: tcp.as_ref().map(|t| t.bytes_acked),
         bytes_received: tcp.as_ref().map(|t| t.bytes_received),
+        bytes_sent: tcp.as_ref().and_then(|t| t.bytes_sent),
+        idle_ms,
     }
 }
 

@@ -54,23 +54,64 @@ fn dump_once() -> Result<Dump> {
         (AF_INET6, IPPROTO_UDP, Proto::Udp, Family::V6),
     ];
     let mut all = Vec::new();
+    let mut need_proc_udp4 = false;
+    let mut need_proc_udp6 = false;
+    let mut saw_tcp = false;
     for (index, (family, protocol, proto, fam)) in queries.iter().copied().enumerate() {
-        let (rows, interrupted) =
-            dump_query(&socket, family, protocol, proto, fam, (index as u32) + 1)?;
-        all.extend(rows);
-        if interrupted {
-            return Ok(Dump::Interrupted);
+        match dump_query(&socket, family, protocol, proto, fam, (index as u32) + 1)? {
+            QueryOutcome::Rows(rows, interrupted) => {
+                if proto == Proto::Tcp {
+                    saw_tcp = true;
+                }
+                all.extend(rows);
+                if interrupted {
+                    return Ok(Dump::Interrupted);
+                }
+            }
+            QueryOutcome::Unsupported => {
+                if proto == Proto::Udp {
+                    match fam {
+                        Family::V4 => need_proc_udp4 = true,
+                        Family::V6 => need_proc_udp6 = true,
+                    }
+                }
+            }
         }
     }
-    // Some kernels ship CONFIG_INET_TCP_DIAG without CONFIG_INET_UDP_DIAG.
-    // UDP has no tcp_info; /proc/net/udp still exposes address, state, uid, inode.
-    if let Ok(text) = std::fs::read_to_string("/proc/net/udp") {
-        all.extend(super::parse::parse_proc_net_udp(&text, false));
+    if !saw_tcp {
+        return Err(Error::new(
+            "sock_diag reported neither IPv4 nor IPv6 TCP support",
+        ));
     }
-    if let Ok(text) = std::fs::read_to_string("/proc/net/udp6") {
-        all.extend(super::parse::parse_proc_net_udp(&text, true));
+    // Only fall back to /proc/net/udp{,6} when the kernel lacks CONFIG_INET_UDP_DIAG.
+    if need_proc_udp4 {
+        if let Ok(text) = std::fs::read_to_string("/proc/net/udp") {
+            all.extend(super::parse::parse_proc_net_udp(&text, false));
+        }
+    }
+    if need_proc_udp6 {
+        if let Ok(text) = std::fs::read_to_string("/proc/net/udp6") {
+            all.extend(super::parse::parse_proc_net_udp(&text, true));
+        }
     }
     Ok(Dump::Done(all))
+}
+
+enum QueryOutcome {
+    Rows(Vec<SocketRec>, bool),
+    Unsupported,
+}
+
+fn is_unsupported_diag_error(code: i32) -> bool {
+    let abs = code.unsigned_abs() as i32;
+    matches!(
+        abs,
+        libc::ENOENT
+            | libc::EOPNOTSUPP
+            | libc::EAFNOSUPPORT
+            | libc::ENOPROTOOPT
+            | libc::EPROTONOSUPPORT
+    )
 }
 
 fn dump_query(
@@ -80,7 +121,7 @@ fn dump_query(
     proto: Proto,
     fam: Family,
     sequence: u32,
-) -> Result<(Vec<SocketRec>, bool)> {
+) -> Result<QueryOutcome> {
     let socket_id = if fam == Family::V6 {
         SocketId::new_v6()
     } else {
@@ -145,6 +186,9 @@ fn dump_query(
                 NetlinkPayload::Done(_) => saw_done = true,
                 NetlinkPayload::Error(error) => {
                     if let Some(code) = error.code {
+                        if is_unsupported_diag_error(code.get()) {
+                            return Ok(QueryOutcome::Unsupported);
+                        }
                         return Err(Error::new(format!(
                             "sock_diag error {code} for {proto:?}/{fam:?}"
                         )));
@@ -163,7 +207,7 @@ fn dump_query(
             break;
         }
     }
-    Ok((rows, interrupted))
+    Ok(QueryOutcome::Rows(rows, interrupted))
 }
 
 fn convert(
@@ -223,5 +267,19 @@ fn set_recv_timeout(fd: std::os::fd::RawFd, timeout: Duration) {
             &timeval as *const libc::timeval as *const libc::c_void,
             std::mem::size_of::<libc::timeval>() as libc::socklen_t,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_diag_errors_trigger_fallback_only_for_missing_handlers() {
+        assert!(is_unsupported_diag_error(-libc::ENOENT));
+        assert!(is_unsupported_diag_error(-libc::EOPNOTSUPP));
+        assert!(is_unsupported_diag_error(-libc::EAFNOSUPPORT));
+        assert!(!is_unsupported_diag_error(-libc::EACCES));
+        assert!(!is_unsupported_diag_error(-libc::ENOMEM));
     }
 }

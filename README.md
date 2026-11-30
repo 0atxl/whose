@@ -23,6 +23,7 @@ whose 3000                  # same
 whose 3000-3010             # inclusive range
 whose                       # listening sockets grouped by worktree
 whose ls
+whose ls --idle 30m         # listeners idle >= 30m (or no clients, up >= 30m)
 whose outbound              # ESTABLISHED, SYN_SENT, CLOSE_WAIT, TIME_WAIT
 whose outbound --pid 4242
 whose outbound --proc node
@@ -78,7 +79,7 @@ Environment values shown next to a process are limited to `PORT`, `HOST`, `NODE_
 
 No root, no raw sockets, no packet capture, no setuid helper.
 
-On Linux the socket table comes from `NETLINK_SOCK_DIAG` (`SOCK_DIAG_BY_FAMILY` for `AF_INET` and `AF_INET6`, TCP and UDP). Requesting `INET_DIAG_INFO` returns `struct tcp_info`, including `tcpi_rtt`, `tcpi_total_retrans`, `tcpi_bytes_acked`, and `tcpi_bytes_received`, for sockets in the caller's network namespace. An unprivileged user can read those counters; `ss -i` uses the same interface.
+On Linux the socket table comes from `NETLINK_SOCK_DIAG` (`SOCK_DIAG_BY_FAMILY` for `AF_INET` and `AF_INET6`, TCP and UDP). Requesting `INET_DIAG_INFO` returns `struct tcp_info`, including `tcpi_rtt`, `tcpi_total_retrans`, `tcpi_bytes_acked`, `tcpi_bytes_received`, `tcpi_bytes_sent`, and `tcpi_last_data_sent`/`tcpi_last_data_recv` idle timestamps, for sockets in the caller's network namespace. An unprivileged user can read those counters; `ss -i` uses the same interface. Per-listener `idle_ms` is the minimum of `tcpi_last_data_sent` and `tcpi_last_data_recv` across accepted `ESTABLISHED`/`CLOSE_WAIT` sockets; listeners with zero clients report `no_clients` plus uptime rather than a fabricated idle time.
 
 Ownership is a join on the socket inode. One pass over `/proc/<pid>/fd` builds `inode → pids` from `socket:[inode]` links. Command line, cwd, exe, start time, RSS, cgroup, and environ come from the same `/proc` tree. `/proc` entries we cannot read are skipped; the socket is still shown, with the uid from sock_diag and `owner_status` `unknown (no /proc access)`. Command lines and URL userinfo are redacted unless `--show-secrets`.
 

@@ -106,7 +106,10 @@ function render() {
       if (needle && !blob.includes(needle)) return "";
       const pills = (proc.listens || []).map((p) => {
         const klass = p.exposure === "loopback" ? "pill" : "pill warn";
-        return `<span class="${klass}">${esc(p.protocol)} ${esc(p.local)} ${esc(p.exposure)}</span>`;
+        const idle = p.idle_ms != null
+          ? ` · idle ${Math.floor(p.idle_ms / 1000)}s`
+          : (p.idle_status === "no_clients" ? " · no clients" : "");
+        return `<span class="${klass}">${esc(p.protocol)} ${esc(p.local)} ${esc(p.exposure)}${esc(idle)}</span>`;
       }).join("");
       const flows = (proc.outbound || []).slice(0, 8).map((f) =>
         `<tr><td class="state">${esc(f.state)}</td><td>${esc(f.local)}</td><td>${esc(f.remote)}</td><td>${f.rtt_ms == null ? "" : esc(Number(f.rtt_ms).toFixed(2) + " ms")}</td></tr>`

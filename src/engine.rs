@@ -6,9 +6,10 @@ use crate::context::{ancestry, classify, filter_env, find_git, redact_cmdline, S
 use crate::error::Result;
 use crate::model::{
     exposure_of, exposure_warning, format_addr, format_uptime, is_listener, is_outbound_state,
-    FlowReport, InspectReport, KillTarget, ListenReport, OutboundFilter, OutboundReport,
-    OwnerReport, PortBrief, PortReport, ProcessNode, ProjectGroup, ProjectNode, QueryOpts,
-    SocketRec, TcpInfoOut, Topology, UnmappedListen, UNKNOWN_OWNER,
+    is_wildcard_ip, normalize_ip, FlowReport, InspectReport, KillTarget, ListFilter, ListenReport,
+    OutboundFilter, OutboundReport, OwnerReport, PortBrief, PortReport, ProcessNode, ProjectGroup,
+    ProjectNode, Proto, QueryOpts, SockState, SocketRec, TcpInfoOut, Topology, UnmappedListen,
+    UNKNOWN_OWNER,
 };
 use crate::netlink;
 use crate::outbound;
@@ -100,11 +101,37 @@ pub fn inspect_ports(spec: crate::model::PortSpec, opts: &QueryOpts) -> Result<I
 }
 
 pub fn list_listening(opts: &QueryOpts) -> Result<ListenReport> {
+    list_listening_filtered(&ListFilter::default(), opts)
+}
+
+pub fn list_listening_filtered(filter: &ListFilter, opts: &QueryOpts) -> Result<ListenReport> {
     let world = load(is_listener)?;
+    let mut groups = group_listeners(&world, opts);
+    if let Some(min_idle) = filter.idle_min {
+        let min_ms = min_idle.as_millis() as u64;
+        for group in &mut groups {
+            group
+                .ports
+                .retain(|port| port_matches_idle_filter(port, min_ms));
+        }
+        groups.retain(|group| !group.ports.is_empty());
+    }
     Ok(ListenReport {
-        socket_source: world.source.clone(),
-        groups: group_listeners(&world, opts),
+        socket_source: world.source,
+        groups,
     })
+}
+
+fn port_matches_idle_filter(port: &PortReport, min_ms: u64) -> bool {
+    if let Some(idle_ms) = port.idle_ms {
+        return idle_ms >= min_ms;
+    }
+    if port.idle_status.as_deref() == Some("no_clients") {
+        if let Some(uptime_secs) = port.owners.iter().map(|owner| owner.uptime_secs).max() {
+            return uptime_secs.saturating_mul(1000) >= min_ms;
+        }
+    }
+    false
 }
 
 pub fn outbound_report(filter: &OutboundFilter, opts: &QueryOpts) -> Result<OutboundReport> {
@@ -127,7 +154,7 @@ pub fn topology(opts: &QueryOpts) -> Result<Topology> {
         if !is_listener(sock) {
             continue;
         }
-        push_listen(&mut projects, &owners, sock);
+        push_listen(&world, &mut projects, &owners, sock);
     }
     for sock in &world.sockets {
         if !is_outbound_state(sock.state) || outbound::is_inbound(sock, &listens) {
@@ -250,7 +277,7 @@ fn group_listeners(world: &World, opts: &QueryOpts) -> Vec<ProjectGroup> {
         }
         let owners = resolve_owners(world, sock, opts);
         if owners.is_empty() {
-            let report = port_report_with(sock, owners, world.self_uid);
+            let report = port_report_with(world, sock, owners);
             buckets
                 .entry(crate::model::unknown_owner_group(sock.uid))
                 .or_default()
@@ -271,7 +298,7 @@ fn group_listeners(world: &World, opts: &QueryOpts) -> Vec<ProjectGroup> {
                     (repo, worktree, branch)
                 })
                 .unwrap_or((None, None, None));
-            let report = port_report_with(sock, group_owners, world.self_uid);
+            let report = port_report_with(world, sock, group_owners);
             let bucket = buckets.entry(label).or_default();
             bucket.repo = repo;
             bucket.worktree = worktree;
@@ -316,20 +343,99 @@ fn project_key(owner: &OwnerReport) -> (String, Option<String>, Option<String>, 
     ("(no project)".to_string(), None, None, None)
 }
 
-fn port_report(world: &World, sock: &SocketRec, opts: &QueryOpts) -> PortReport {
-    let owners = resolve_owners(world, sock, opts);
-    port_report_with(sock, owners, world.self_uid)
+#[derive(Debug, Default)]
+struct ListenerActivity {
+    idle_ms: Option<u64>,
+    idle_status: Option<String>,
+    active_clients: Option<usize>,
+    bytes_sent: Option<u64>,
+    bytes_received: Option<u64>,
 }
 
-fn port_report_with(sock: &SocketRec, owners: Vec<OwnerReport>, self_uid: u32) -> PortReport {
+fn listener_activity(sockets: &[SocketRec], listener: &SocketRec) -> ListenerActivity {
+    if listener.protocol != Proto::Tcp || listener.state != SockState::Listen {
+        return ListenerActivity::default();
+    }
+    let listener_ip = normalize_ip(listener.local_addr);
+    let listener_wild = is_wildcard_ip(listener.local_addr);
+    let mut clients = 0usize;
+    let mut min_idle: Option<u64> = None;
+    let mut sent_sum: u64 = 0;
+    let mut saw_sent = false;
+    let mut recv_sum: u64 = 0;
+    let mut saw_recv = false;
+
+    for sock in sockets {
+        if sock.protocol != Proto::Tcp
+            || !matches!(sock.state, SockState::Established | SockState::CloseWait)
+            || sock.local_port != listener.local_port
+        {
+            continue;
+        }
+        if !listener_wild && normalize_ip(sock.local_addr) != listener_ip {
+            continue;
+        }
+        let owner_match = if !listener.pids.is_empty() && !sock.pids.is_empty() {
+            sock.pids.iter().any(|pid| listener.pids.contains(pid))
+        } else {
+            sock.uid == listener.uid
+        };
+        if !owner_match {
+            continue;
+        }
+        clients += 1;
+        if let Some(tcp) = &sock.tcp {
+            let idle = tcp.idle_ms();
+            min_idle = Some(min_idle.map_or(idle, |cur| cur.min(idle)));
+            recv_sum = recv_sum.saturating_add(tcp.bytes_received);
+            saw_recv = true;
+            if let Some(sent) = tcp.bytes_sent {
+                sent_sum = sent_sum.saturating_add(sent);
+                saw_sent = true;
+            }
+        }
+    }
+
+    if clients == 0 {
+        ListenerActivity {
+            idle_ms: None,
+            idle_status: Some("no_clients".to_string()),
+            active_clients: Some(0),
+            bytes_sent: None,
+            bytes_received: None,
+        }
+    } else {
+        ListenerActivity {
+            idle_ms: min_idle,
+            idle_status: Some("active".to_string()),
+            active_clients: Some(clients),
+            bytes_sent: saw_sent.then_some(sent_sum),
+            bytes_received: saw_recv.then_some(recv_sum),
+        }
+    }
+}
+
+fn port_report(world: &World, sock: &SocketRec, opts: &QueryOpts) -> PortReport {
+    let owners = resolve_owners(world, sock, opts);
+    port_report_with(world, sock, owners)
+}
+
+fn port_report_with(world: &World, sock: &SocketRec, owners: Vec<OwnerReport>) -> PortReport {
     let local = format_addr(sock.local_addr, sock.local_port);
     let exposure = exposure_of(sock);
     let owner_status = if !owners.is_empty() {
         "known"
-    } else if sock.uid != self_uid {
+    } else if sock.uid != world.self_uid {
         "other-uid"
     } else {
         UNKNOWN_OWNER
+    };
+    let activity = listener_activity(&world.sockets, sock);
+    // LISTEN sockets carry zeroed kernel tcp_info; omit it instead of showing fake zeros.
+    let tcp = if sock.state == SockState::Listen {
+        None
+    } else {
+        sock.tcp.as_ref().map(TcpInfoOut::from)
     };
     PortReport {
         protocol: sock.protocol.as_str().to_string(),
@@ -343,7 +449,12 @@ fn port_report_with(sock: &SocketRec, owners: Vec<OwnerReport>, self_uid: u32) -
         inode: sock.inode,
         v6only: sock.v6only,
         owner_status: owner_status.to_string(),
-        tcp: sock.tcp.as_ref().map(TcpInfoOut::from),
+        tcp,
+        idle_ms: activity.idle_ms,
+        idle_status: activity.idle_status,
+        active_clients: activity.active_clients,
+        bytes_sent: activity.bytes_sent,
+        bytes_received: activity.bytes_received,
         owners,
     }
 }
@@ -481,10 +592,17 @@ struct ProjectAccum {
 }
 
 fn push_listen(
+    world: &World,
     projects: &mut BTreeMap<String, ProjectAccum>,
     owners: &BTreeMap<u32, OwnerReport>,
     sock: &SocketRec,
 ) {
+    let activity = listener_activity(&world.sockets, sock);
+    let tcp = if sock.state == SockState::Listen {
+        None
+    } else {
+        sock.tcp.as_ref().map(TcpInfoOut::from)
+    };
     let brief = PortBrief {
         protocol: sock.protocol.as_str().to_string(),
         state: sock.state.as_str().to_string(),
@@ -495,7 +613,12 @@ fn push_listen(
             exposure_of(sock),
             &format_addr(sock.local_addr, sock.local_port),
         ),
-        tcp: sock.tcp.as_ref().map(TcpInfoOut::from),
+        tcp,
+        idle_ms: activity.idle_ms,
+        idle_status: activity.idle_status,
+        active_clients: activity.active_clients,
+        bytes_sent: activity.bytes_sent,
+        bytes_received: activity.bytes_received,
     };
     if sock.pids.is_empty() {
         let label = crate::model::unknown_owner_group(sock.uid);
@@ -597,6 +720,7 @@ fn listen_index(world: &World) -> outbound::ListenIndex {
 
 fn flow_of(sock: &SocketRec) -> FlowReport {
     let tcp = sock.tcp.as_ref().map(TcpInfoOut::from);
+    let idle_ms = sock.tcp.as_ref().map(|info| info.idle_ms());
     FlowReport {
         protocol: sock.protocol.as_str().to_string(),
         state: sock.state.as_str().to_string(),
@@ -610,5 +734,92 @@ fn flow_of(sock: &SocketRec) -> FlowReport {
         total_retrans: tcp.as_ref().map(|info| info.total_retrans),
         bytes_acked: tcp.as_ref().map(|info| info.bytes_acked),
         bytes_received: tcp.as_ref().map(|info| info.bytes_received),
+        bytes_sent: tcp.as_ref().and_then(|info| info.bytes_sent),
+        idle_ms,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Family, TcpStats};
+    use std::net::{IpAddr, Ipv4Addr};
+
+    fn tcp_sock(port: u16, state: SockState, pid: u32, tcp: Option<TcpStats>) -> SocketRec {
+        let mut s = SocketRec::new(
+            Proto::Tcp,
+            Family::V4,
+            state,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            if state == SockState::Listen { 0 } else { 54321 },
+        );
+        s.uid = 1000;
+        s.pids = vec![pid];
+        s.tcp = tcp;
+        s
+    }
+
+    #[test]
+    fn listener_activity_takes_min_idle_across_accepted_sockets() {
+        let listen = tcp_sock(3000, SockState::Listen, 100, None);
+        let client_old = tcp_sock(
+            3000,
+            SockState::Established,
+            100,
+            Some(TcpStats {
+                rtt_us: 100,
+                total_retrans: 0,
+                bytes_acked: 10,
+                bytes_received: 200,
+                bytes_sent: Some(300),
+                last_data_sent_ms: 90_000,
+                last_data_recv_ms: 60_000,
+                last_ack_recv_ms: 60_000,
+            }),
+        );
+        let client_recent = tcp_sock(
+            3000,
+            SockState::CloseWait,
+            100,
+            Some(TcpStats {
+                rtt_us: 80,
+                total_retrans: 0,
+                bytes_acked: 50,
+                bytes_received: 500,
+                bytes_sent: Some(700),
+                last_data_sent_ms: 5_000,
+                last_data_recv_ms: 12_000,
+                last_ack_recv_ms: 5_000,
+            }),
+        );
+        let other_pid = tcp_sock(
+            3000,
+            SockState::Established,
+            999,
+            Some(TcpStats {
+                rtt_us: 50,
+                total_retrans: 0,
+                bytes_acked: 1,
+                bytes_received: 1,
+                bytes_sent: Some(1),
+                last_data_sent_ms: 10,
+                last_data_recv_ms: 10,
+                last_ack_recv_ms: 10,
+            }),
+        );
+        let sockets = vec![listen.clone(), client_old, client_recent, other_pid];
+        let act = listener_activity(&sockets, &listen);
+        assert_eq!(act.idle_status.as_deref(), Some("active"));
+        assert_eq!(act.active_clients, Some(2));
+        assert_eq!(act.idle_ms, Some(5_000));
+        assert_eq!(act.bytes_sent, Some(1_000));
+        assert_eq!(act.bytes_received, Some(700));
+
+        let empty = listener_activity(std::slice::from_ref(&listen), &listen);
+        assert_eq!(empty.idle_status.as_deref(), Some("no_clients"));
+        assert_eq!(empty.active_clients, Some(0));
+        assert_eq!(empty.idle_ms, None);
     }
 }

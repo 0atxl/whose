@@ -18,12 +18,14 @@ mod tui;
 mod web;
 
 pub use context::{filter_env, find_git};
-pub use engine::{inspect_ports, list_listening, outbound_report, topology};
+pub use engine::{
+    inspect_ports, list_listening, list_listening_filtered, outbound_report, topology,
+};
 pub use error::{Error, Result};
 pub use kill::free_port;
 pub use model::{
-    parse_port_spec, FlowReport, FreeReport, InspectReport, KillOpts, ListenReport, OutboundFilter,
-    OutboundReport, PortReport, PortSpec, QueryOpts,
+    parse_idle_duration, parse_port_spec, FlowReport, FreeReport, InspectReport, KillOpts,
+    ListFilter, ListenReport, OutboundFilter, OutboundReport, PortReport, PortSpec, QueryOpts,
 };
 pub use proc::load_process;
 
