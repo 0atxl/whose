@@ -656,6 +656,64 @@ pub struct FreeAction {
     pub detail: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct SweepOpts {
+    pub idle_min: std::time::Duration,
+    pub apply: bool,
+    pub yes: bool,
+    pub force: bool,
+    pub grace_ms: u64,
+    pub interactive: bool,
+    pub show_secrets: bool,
+}
+
+impl Default for SweepOpts {
+    fn default() -> Self {
+        Self {
+            idle_min: std::time::Duration::from_secs(30 * 60),
+            apply: false,
+            yes: false,
+            force: false,
+            grace_ms: 2000,
+            interactive: false,
+            show_secrets: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SweepCandidate {
+    /// `"session"` (ended `whose run` descendant) or `"orphaned_idle"`.
+    pub tier: String,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub protocol: String,
+    pub local: String,
+    pub port: u16,
+    pub pid: u32,
+    pub comm: String,
+    pub cmdline: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_status: Option<String>,
+    pub uptime_secs: u64,
+    pub kill_command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<FreeReport>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SweepReport {
+    pub applied: bool,
+    pub idle_threshold: String,
+    pub candidates: Vec<SweepCandidate>,
+    pub freed_ports: Vec<u16>,
+    pub skipped_ports: Vec<u16>,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct FreeReport {
     pub ports: Vec<u16>,

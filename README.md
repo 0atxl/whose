@@ -33,6 +33,8 @@ whose run -- claude         # session ledger: spawned procs, ports, remotes, lef
 whose run --proxy -- claude # opt-in loopback CONNECT proxy for exact hostnames (no TLS MITM)
 whose session               # list recorded sessions
 whose session latest --json # inspect a recorded session as JSON
+whose sweep                 # dry-run leftover sweep (ended sessions + orphaned idle servers)
+whose sweep --apply         # free leftover candidates using the kill safety policy
 whose watch                 # live TUI (alias: whose tui)
 whose serve --port 7070     # 127.0.0.1 dashboard
 whose mcp                   # stdio MCP server
@@ -73,7 +75,7 @@ Environment values shown next to a process are limited to `PORT`, `HOST`, `NODE_
 
 ### MCP
 
-`whose mcp` speaks JSON-RPC 2.0 on stdio. Newline framing and `Content-Length` framing both work. `initialize` answers with a protocol version this server supports (`2024-11-05`, `2025-03-26`, `2025-06-18`, or `2025-11-25`), not whatever string the client sent. `server/discover` (required by the 2026-07-28 spec) lists those versions plus `2026-07-28`. `ping` still answers so older clients can check liveness. Tools:
+`whose mcp` speaks JSON-RPC 2.0 on stdio (single requests and batches, newline and `Content-Length` framing). It supports both the stateless `2026-07-28` flow (`server/discover` plus per-request `_meta["io.modelcontextprotocol/protocolVersion"]`, no `initialize` required) and the legacy `initialize` handshake (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`). Every tool publishes MCP `annotations` (`readOnlyHint`/`destructiveHint`/`idempotentHint`), typed `inputSchema`/`outputSchema`, and returns both `content` and `structuredContent`. Tools:
 
 | Tool | What it does |
 | --- | --- |

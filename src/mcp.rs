@@ -74,18 +74,50 @@ fn handle_message_with_policy(text: &str, policy: McpPolicy) -> Option<String> {
             ));
         }
     };
-    if is_notification(&value) {
+    if let Value::Array(items) = value {
+        if items.is_empty() {
+            return Some(error_line(Value::Null, -32600, "empty batch"));
+        }
+        let replies: Vec<Value> = items
+            .into_iter()
+            .filter_map(|item| handle_request_value(&item, policy))
+            .collect();
+        if replies.is_empty() {
+            return None;
+        }
+        return Some(compact(&Value::Array(replies)));
+    }
+    handle_request_value(&value, policy).map(|reply| compact(&reply))
+}
+
+fn handle_request_value(value: &Value, policy: McpPolicy) -> Option<Value> {
+    if is_notification(value) {
         return None;
     }
     let id = value.get("id").cloned().unwrap_or(Value::Null);
     let method = value.get("method").and_then(Value::as_str).unwrap_or("");
+    let meta_version = requested_meta_version(value);
+    if let Some(version) = meta_version {
+        if !supported_versions().contains(&version) {
+            return Some(error_value(
+                id,
+                -32602,
+                &format!(
+                    "unsupported protocolVersion {version}; supported: {}",
+                    supported_versions().join(", ")
+                ),
+            ));
+        }
+    }
+    let attach_modern_meta = meta_version == Some(LATEST_MODERN);
+
     let reply = match method {
         "initialize" => {
             let requested = value
                 .pointer("/params/protocolVersion")
                 .and_then(Value::as_str)
                 .unwrap_or(LATEST_LEGACY);
-            ok(
+            ok_value(
                 id,
                 json!({
                     "protocolVersion": negotiate_legacy(requested),
@@ -95,28 +127,68 @@ fn handle_message_with_policy(text: &str, policy: McpPolicy) -> Option<String> {
                 }),
             )
         }
-        "server/discover" => ok(id, discover_result(policy)),
-        "tools/list" => ok(
-            id,
-            json!({
+        "server/discover" => ok_value(id, discover_result(policy)),
+        "tools/list" => {
+            let mut result = json!({
                 "tools": tool_defs(policy),
                 "resultType": "complete"
-            }),
-        ),
-        "ping" => ok(id, json!({ "resultType": "complete" })),
+            });
+            if attach_modern_meta {
+                add_protocol_meta(&mut result, LATEST_MODERN);
+            }
+            ok_value(id, result)
+        }
+        "ping" => {
+            let mut result = json!({ "resultType": "complete" });
+            if attach_modern_meta {
+                add_protocol_meta(&mut result, LATEST_MODERN);
+            }
+            ok_value(id, result)
+        }
         "tools/call" => match call_tool(value.get("params"), policy) {
-            Ok(payload) => ok(id, payload),
-            Err(err) => ok(
-                id,
-                json!({
+            Ok(mut payload) => {
+                if attach_modern_meta {
+                    add_protocol_meta(&mut payload, LATEST_MODERN);
+                }
+                ok_value(id, payload)
+            }
+            Err(err) => {
+                let mut payload = json!({
                     "content": [{ "type": "text", "text": err }],
                     "isError": true
-                }),
-            ),
+                });
+                if attach_modern_meta {
+                    add_protocol_meta(&mut payload, LATEST_MODERN);
+                }
+                ok_value(id, payload)
+            }
         },
-        _ => error_line(id, -32601, &format!("method not found: {method}")),
+        _ => error_value(id, -32601, &format!("method not found: {method}")),
     };
     Some(reply)
+}
+
+fn requested_meta_version(value: &Value) -> Option<&str> {
+    value
+        .pointer("/params/_meta/io.modelcontextprotocol~1protocolVersion")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            value
+                .pointer("/params/_meta/protocolVersion")
+                .and_then(Value::as_str)
+        })
+}
+
+fn add_protocol_meta(result: &mut Value, version: &str) {
+    if let Some(obj) = result.as_object_mut() {
+        let meta = obj.entry("_meta").or_insert_with(|| json!({}));
+        if let Some(meta_obj) = meta.as_object_mut() {
+            meta_obj.insert(
+                "io.modelcontextprotocol/protocolVersion".to_string(),
+                Value::String(version.to_string()),
+            );
+        }
+    }
 }
 
 fn instructions(policy: McpPolicy) -> &'static str {
@@ -210,6 +282,7 @@ fn call_tool(params: Option<&Value>, policy: McpPolicy) -> std::result::Result<V
     let text = serde_json::to_string_pretty(&value).map_err(|err| err.to_string())?;
     Ok(json!({
         "content": [{ "type": "text", "text": text }],
+        "structuredContent": value,
         "isError": false,
         "resultType": "complete"
     }))
@@ -273,11 +346,30 @@ fn discover_result(policy: McpPolicy) -> Value {
     })
 }
 
+fn port_param_schema(description: &str) -> Value {
+    json!({
+        "description": description,
+        "oneOf": [
+            { "type": "integer", "minimum": 1, "maximum": 65535 },
+            { "type": "string", "pattern": "^:?([0-9]{1,5}(-[0-9]{1,5})?|.+:[0-9]{1,5})$" }
+        ]
+    })
+}
+
+fn read_only_annotations() -> Value {
+    json!({
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+    })
+}
+
 fn tool_defs(policy: McpPolicy) -> Value {
     let mut port_props = serde_json::Map::new();
     port_props.insert(
         "port".to_string(),
-        json!({ "description": "Port number, :port, or start-end range" }),
+        port_param_schema("Port number (1-65535), :port, or start-end range"),
     );
     let mut list_props = serde_json::Map::new();
     list_props.insert(
@@ -294,11 +386,14 @@ fn tool_defs(policy: McpPolicy) -> Value {
     let mut free_props = serde_json::Map::new();
     free_props.insert(
         "port".to_string(),
-        json!({ "description": "Port number or range" }),
+        port_param_schema("Port number (1-65535), :port, or start-end range"),
     );
     free_props.insert("yes".to_string(), json!({ "type": "boolean" }));
     free_props.insert("dry_run".to_string(), json!({ "type": "boolean" }));
-    free_props.insert("grace_ms".to_string(), json!({ "type": "integer" }));
+    free_props.insert(
+        "grace_ms".to_string(),
+        json!({ "type": "integer", "minimum": 0 }),
+    );
 
     if policy.allow_secrets {
         port_props.insert("show_secrets".to_string(), json!({ "type": "boolean" }));
@@ -313,61 +408,137 @@ fn tool_defs(policy: McpPolicy) -> Value {
     json!([
         {
             "name": "whose_port",
-            "description": "Who owns a localhost TCP or UDP port: process ancestry, git worktree, exposure, tcp_info.",
+            "description": "Who owns a localhost TCP or UDP port: process ancestry, git worktree, exposure, idle time, and tcp_info.",
+            "annotations": read_only_annotations(),
             "inputSchema": {
                 "type": "object",
                 "properties": Value::Object(port_props),
                 "required": ["port"]
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "socket_source": { "type": "string" },
+                    "ports": { "type": "array", "items": { "type": "object" } }
+                },
+                "required": ["socket_source", "ports"]
             }
         },
         {
             "name": "whose_list_ports",
-            "description": "Listening TCP and UDP sockets grouped by git worktree.",
+            "description": "Listening TCP and UDP sockets grouped by git worktree, with kernel idle_ms and optional --idle filtering.",
+            "annotations": read_only_annotations(),
             "inputSchema": {
                 "type": "object",
                 "properties": Value::Object(list_props)
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "socket_source": { "type": "string" },
+                    "groups": { "type": "array", "items": { "type": "object" } }
+                },
+                "required": ["socket_source", "groups"]
             }
         },
         {
             "name": "whose_outbound_sockets",
-            "description": "Established, SYN_SENT, CLOSE_WAIT, and TIME_WAIT sockets with RTT, retransmits, and byte counters.",
+            "description": "Established, SYN_SENT, CLOSE_WAIT, and TIME_WAIT sockets with RTT, retransmits, bytes sent/acked/received, and idle time.",
+            "annotations": read_only_annotations(),
             "inputSchema": {
                 "type": "object",
                 "properties": Value::Object(outbound_props)
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "socket_source": { "type": "string" },
+                    "groups": { "type": "array", "items": { "type": "object" } },
+                    "warnings": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["socket_source", "groups", "warnings"]
             }
         },
         {
             "name": "whose_free_port",
-            "description": "Free a listening port by signaling the listener and its descendants, never its ancestors. Refuses unless yes is true. Supervised or other-UID processes are refused unless WHOSE_MCP_ALLOW_FORCE=1 is set on the server. Databases need yes.",
+            "description": "Free a listening port by signaling the listener and its descendants, never its ancestors. Returns a dry-run plan unless yes is true. Supervised or other-UID processes are refused unless WHOSE_MCP_ALLOW_FORCE=1 is set on the server. Databases need yes.",
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": true,
+                "idempotentHint": false,
+                "openWorldHint": false
+            },
             "inputSchema": {
                 "type": "object",
                 "properties": Value::Object(free_props),
                 "required": ["port"]
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ports": { "type": "array", "items": { "type": "integer" } },
+                    "executed": { "type": "boolean" },
+                    "freed": { "type": "boolean" },
+                    "dry_run": { "type": "boolean" },
+                    "pids": { "type": "array", "items": { "type": "integer" } },
+                    "actions": { "type": "array", "items": { "type": "object" } },
+                    "message": { "type": "string" }
+                },
+                "required": ["ports", "executed", "freed", "dry_run", "pids", "actions", "message"]
             }
         },
         {
             "name": "whose_session",
             "description": "List recorded `whose run` sessions or inspect one session (processes, ports held, remotes with byte counters, and leftovers). Pass id (or \"latest\"), or omit id to list.",
+            "annotations": read_only_annotations(),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "Session ID or \"latest\". Omit to list recorded sessions." }
                 }
+            },
+            "outputSchema": {
+                "type": "object",
+                "oneOf": [
+                    {
+                        "properties": {
+                            "state_dir": { "type": "string" },
+                            "sessions": { "type": "array", "items": { "type": "object" } }
+                        },
+                        "required": ["state_dir", "sessions"]
+                    },
+                    {
+                        "properties": {
+                            "id": { "type": "string" },
+                            "command": { "type": "array", "items": { "type": "string" } },
+                            "processes": { "type": "array", "items": { "type": "object" } },
+                            "ports": { "type": "array", "items": { "type": "object" } },
+                            "remotes": { "type": "array", "items": { "type": "object" } },
+                            "leftover_processes": { "type": "array", "items": { "type": "object" } },
+                            "leftover_ports": { "type": "array", "items": { "type": "object" } }
+                        },
+                        "required": ["id", "command", "processes", "ports", "remotes", "leftover_processes", "leftover_ports"]
+                    }
+                ]
             }
         }
     ])
 }
 
-fn ok(id: Value, result: Value) -> String {
-    compact(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+fn ok_value(id: Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
-fn error_line(id: Value, code: i32, message: &str) -> String {
-    compact(&json!({
+fn error_value(id: Value, code: i32, message: &str) -> Value {
+    json!({
         "jsonrpc": "2.0",
         "id": id,
         "error": { "code": code, "message": message }
-    }))
+    })
+}
+
+fn error_line(id: Value, code: i32, message: &str) -> String {
+    compact(&error_value(id, code, message))
 }
 
 fn compact(value: &Value) -> String {
@@ -616,5 +787,78 @@ mod tests {
         let huge = "Content-Length: 999999999\r\n\r\n";
         let mut reader = BufReader::new(huge.as_bytes());
         assert!(read_message(&mut reader).is_err());
+    }
+
+    #[test]
+    fn mcp_2026_07_28_stateless_annotations_and_structured_content() {
+        let policy = McpPolicy::default();
+        // Stateless 2026-07-28 flow without calling `initialize`.
+        let list = handle_message_with_policy(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}"#,
+            policy,
+        )
+        .unwrap();
+        let list: Value = serde_json::from_str(&list).unwrap();
+        assert_eq!(
+            list["result"]["_meta"]["io.modelcontextprotocol/protocolVersion"],
+            "2026-07-28"
+        );
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 5);
+        for tool in tools {
+            assert!(
+                tool["outputSchema"].is_object(),
+                "missing outputSchema: {tool}"
+            );
+            let ann = &tool["annotations"];
+            if tool["name"] == "whose_free_port" {
+                assert_eq!(ann["destructiveHint"], true);
+                assert_eq!(ann["idempotentHint"], false);
+                assert_eq!(ann["readOnlyHint"], false);
+                assert!(tool["inputSchema"]["properties"]["port"]["oneOf"].is_array());
+            } else {
+                assert_eq!(ann["readOnlyHint"], true, "{tool}");
+                assert_eq!(ann["destructiveHint"], false, "{tool}");
+                if tool["name"] == "whose_port" {
+                    assert!(tool["inputSchema"]["properties"]["port"]["oneOf"].is_array());
+                }
+            }
+        }
+
+        // Stateless tools/call returns both text content and structuredContent.
+        let call = handle_message_with_policy(
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"},"name":"whose_list_ports","arguments":{}}}"#,
+            policy,
+        )
+        .unwrap();
+        let call: Value = serde_json::from_str(&call).unwrap();
+        assert_eq!(call["result"]["isError"], false);
+        assert_eq!(
+            call["result"]["_meta"]["io.modelcontextprotocol/protocolVersion"],
+            "2026-07-28"
+        );
+        assert!(call["result"]["structuredContent"]["groups"].is_array());
+        assert!(call["result"]["content"][0]["text"].is_string());
+
+        // Unsupported per-request protocol version is rejected with -32602.
+        let bad = handle_message_with_policy(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"1999-01-01"}}}"#,
+            policy,
+        )
+        .unwrap();
+        let bad: Value = serde_json::from_str(&bad).unwrap();
+        assert_eq!(bad["error"]["code"], -32602);
+
+        // JSON-RPC batch request support.
+        let batch = handle_message_with_policy(
+            r#"[{"jsonrpc":"2.0","id":10,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":11,"method":"server/discover"}]"#,
+            policy,
+        )
+        .unwrap();
+        let batch: Value = serde_json::from_str(&batch).unwrap();
+        let arr = batch.as_array().unwrap();
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0]["id"], 10);
+        assert_eq!(arr[1]["id"], 11);
     }
 }

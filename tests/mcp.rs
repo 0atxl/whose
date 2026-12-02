@@ -190,3 +190,95 @@ while True:
     let _ = mcp.kill();
     let _ = mcp.wait();
 }
+
+#[test]
+fn stateless_2026_07_28_stdio_round_trip() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut mcp = Command::new(env!("CARGO_BIN_EXE_whose"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = mcp.stdin.take().unwrap();
+    let stdout = mcp.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel::<String>();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    // No `initialize` call: 2026-07-28 stateless discovery + per-request _meta.
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"server/discover"}}"#
+    )
+    .unwrap();
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{{"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}}}}"#
+    )
+    .unwrap();
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}},"name":"whose_port","arguments":{{"port":{port}}}}}}}"#
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+
+    let r1: Value =
+        serde_json::from_str(rx.recv_timeout(Duration::from_secs(8)).unwrap().trim()).unwrap();
+    let r2: Value =
+        serde_json::from_str(rx.recv_timeout(Duration::from_secs(8)).unwrap().trim()).unwrap();
+    let r3: Value =
+        serde_json::from_str(rx.recv_timeout(Duration::from_secs(8)).unwrap().trim()).unwrap();
+
+    drop(stdin);
+    let _ = mcp.kill();
+    let _ = mcp.wait();
+
+    assert!(r1["result"]["supportedVersions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "2026-07-28"));
+
+    assert_eq!(
+        r2["result"]["_meta"]["io.modelcontextprotocol/protocolVersion"],
+        "2026-07-28"
+    );
+    let free = r2["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "whose_free_port")
+        .unwrap();
+    assert_eq!(free["annotations"]["destructiveHint"], true);
+    assert!(free["outputSchema"].is_object());
+
+    assert_eq!(r3["result"]["isError"], false);
+    assert_eq!(
+        r3["result"]["_meta"]["io.modelcontextprotocol/protocolVersion"],
+        "2026-07-28"
+    );
+    let structured_ports = r3["result"]["structuredContent"]["ports"]
+        .as_array()
+        .unwrap();
+    assert!(
+        structured_ports.iter().any(|p| p["port"] == port),
+        "expected port {port} in structuredContent: {r3}"
+    );
+    let _keep = listener;
+}

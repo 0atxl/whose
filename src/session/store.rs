@@ -168,6 +168,27 @@ pub fn load_session(id_or_latest: &str) -> Result<SessionReport> {
     parse_session_file(&path)
 }
 
+pub fn list_ended_sessions() -> Result<Vec<SessionReport>> {
+    let dir = sessions_dir()?;
+    let mut reports = Vec::new();
+    if dir.is_dir() {
+        for entry in fs::read_dir(&dir)?.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Ok(report) = parse_session_file(&path) else {
+                continue;
+            };
+            if report.ended_at.is_some() {
+                reports.push(report);
+            }
+        }
+    }
+    reports.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(b.id.cmp(&a.id)));
+    Ok(reports)
+}
+
 pub fn list_sessions() -> Result<SessionListReport> {
     let dir = sessions_dir()?;
     let mut sessions = Vec::new();

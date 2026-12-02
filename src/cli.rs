@@ -5,10 +5,11 @@ use serde::Serialize;
 
 use crate::engine::{inspect_ports, list_listening_filtered, outbound_report};
 use crate::error::Result;
-use crate::kill::free_port;
+use crate::kill::{free_port, sweep_leftovers};
 use crate::mcp;
 use crate::model::{
     parse_idle_duration, parse_port_spec, KillOpts, ListFilter, OutboundFilter, QueryOpts,
+    SweepOpts,
 };
 use crate::render;
 use crate::session::{self, RunOpts};
@@ -107,6 +108,25 @@ pub enum Cmd {
     Session {
         /// Session ID or `latest`. Omit to list recorded sessions.
         id: Option<String>,
+    },
+    /// List leftover listeners from ended `whose run` sessions or orphaned idle servers.
+    /// Dry-run by default; pass `--apply` to free them using the `kill` safety policy.
+    Sweep {
+        /// Minimum idle duration for orphaned-listener candidates (e.g. `30m`, `1h`).
+        #[arg(long, default_value = "30m", value_name = "DURATION")]
+        idle: String,
+        /// Actually signal leftover candidates (dry-run by default).
+        #[arg(long)]
+        apply: bool,
+        /// Confirm signaling a database or other shared daemon when `--apply` is set.
+        #[arg(long)]
+        yes: bool,
+        /// Also signal supervised targets when `--apply` is set.
+        #[arg(long)]
+        force: bool,
+        /// Milliseconds to wait after SIGTERM before SIGKILL when `--apply` is set.
+        #[arg(long, default_value_t = 2000)]
+        grace_ms: u64,
     },
     /// Speak MCP (JSON-RPC 2.0) on stdin and stdout.
     Mcp,
@@ -226,6 +246,34 @@ pub fn run() -> Result<i32> {
                 Ok(0)
             }
         },
+        Some(Cmd::Sweep {
+            idle,
+            apply,
+            yes,
+            force,
+            grace_ms,
+        }) => {
+            let idle_min = parse_idle_duration(&idle)?;
+            let report = sweep_leftovers(&SweepOpts {
+                idle_min,
+                apply,
+                yes,
+                force,
+                grace_ms,
+                interactive: !cli.json && io::stdin().is_terminal() && apply,
+                show_secrets: cli.show_secrets,
+            })?;
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                emit(&render::sweep(&report, color))?;
+            }
+            Ok(if !apply || report.skipped_ports.is_empty() {
+                0
+            } else {
+                1
+            })
+        }
         Some(Cmd::Mcp) => {
             mcp::run_stdio()?;
             Ok(0)
@@ -332,6 +380,25 @@ mod tests {
         assert!(cli.json);
         match cli.command {
             Some(Cmd::Session { id }) => assert_eq!(id.as_deref(), Some("latest")),
+            other => panic!("unexpected {other:?}"),
+        }
+
+        let cli =
+            Cli::try_parse_from(["whose", "sweep", "--idle", "15m", "--apply", "--yes"]).unwrap();
+        match cli.command {
+            Some(Cmd::Sweep {
+                idle,
+                apply,
+                yes,
+                force,
+                grace_ms,
+            }) => {
+                assert_eq!(idle, "15m");
+                assert!(apply);
+                assert!(yes);
+                assert!(!force);
+                assert_eq!(grace_ms, 2000);
+            }
             other => panic!("unexpected {other:?}"),
         }
 

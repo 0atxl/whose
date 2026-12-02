@@ -2,7 +2,7 @@ use owo_colors::OwoColorize;
 
 use crate::model::{
     format_bytes, format_idle_ms, FlowReport, FreeReport, InspectReport, ListenReport,
-    OutboundReport, OwnerReport, PortReport, SessionListReport, SessionReport,
+    OutboundReport, OwnerReport, PortReport, SessionListReport, SessionReport, SweepReport,
 };
 
 enum Tone {
@@ -439,6 +439,37 @@ pub fn session(report: &SessionReport, color: bool) -> String {
                 port.protocol, port.local, port.pid, port.comm, idle, port.kill_command
             ));
         }
+    }
+    lines.join("\n")
+}
+
+pub fn sweep(report: &SweepReport, color: bool) -> String {
+    let tone = if !report.applied {
+        Tone::Port
+    } else if report.skipped_ports.is_empty() {
+        Tone::Ok
+    } else {
+        Tone::Warn
+    };
+    let mut lines = vec![paint(color, &report.message, tone)];
+    for item in &report.candidates {
+        let tier = paint(color, &format!("[{}]", item.tier), Tone::Warn);
+        let outcome = match &item.result {
+            Some(free) if free.freed && free.executed => {
+                format!("  {}", paint(color, "freed", Tone::Ok))
+            }
+            Some(free) => format!("  {}", paint(color, &free.message, Tone::Bad)),
+            None => format!("  {}", paint(color, &item.kill_command, Tone::Dim)),
+        };
+        lines.push(format!(
+            "  {tier} {} {}  pid {} {}  {}  ({}){outcome}",
+            item.protocol,
+            paint(color, &item.local, Tone::Port),
+            item.pid,
+            item.comm,
+            item.cmdline,
+            item.reason
+        ));
     }
     lines.join("\n")
 }

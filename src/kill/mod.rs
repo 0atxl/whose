@@ -1,3 +1,5 @@
+mod sweep;
+
 use std::collections::{HashMap, HashSet};
 use std::io::{self, IsTerminal, Write};
 use std::thread;
@@ -6,6 +8,8 @@ use std::time::{Duration, Instant};
 use nix::errno::Errno;
 use nix::sys::signal::{self, Signal};
 use nix::unistd::Pid;
+
+pub use sweep::sweep_leftovers;
 
 use crate::context::is_sensitive_daemon;
 use crate::engine;
@@ -494,7 +498,7 @@ fn signal_group(pgid: u32, sig: Signal) -> Result<()> {
     }
 }
 
-fn current_identity() -> Identity {
+pub(crate) fn current_identity() -> Identity {
     let pid = nix::unistd::getpid().as_raw();
     let uid = nix::unistd::geteuid().as_raw();
     let pgid = nix::unistd::getpgid(None)
