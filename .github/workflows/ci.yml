@@ -19,6 +19,14 @@ jobs:
       - name: test
         run: cargo test
 
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - name: check MSRV (1.88)
+        run: cargo check --all-targets --locked
+
   macos:
     runs-on: macos-latest
     steps:
@@ -26,3 +34,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: build fallback adapter
         run: cargo build --all-targets
+      - name: smoke test macOS fallback
+        run: ./target/debug/whose ls --json > /dev/null
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}

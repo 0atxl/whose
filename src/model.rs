@@ -71,7 +71,7 @@ fn parse_port_token(text: &str) -> Result<u16> {
     Ok(port)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Proto {
     Tcp,
     Udp,

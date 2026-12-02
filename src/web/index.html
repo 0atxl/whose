@@ -96,6 +96,14 @@ function esc(value) {
   }[ch]));
 }
 
+function fmtBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MiB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(1)} GiB`;
+}
+
 function render() {
   if (!latest) return;
   const needle = query.value.trim().toLowerCase();
@@ -118,7 +126,7 @@ function render() {
       const stop = proc.stop ? `<div class="meta">${esc(proc.stop)}</div>` : "";
       return `<article>
         <div class="cmd">pid ${esc(proc.pid)} ${esc(proc.cmdline)}</div>
-        <div class="meta">${esc((proc.ancestry || []).join(" → "))} · up ${esc(proc.uptime)} · rss ${esc(proc.rss_bytes)} B</div>
+        <div class="meta">${esc((proc.ancestry || []).join(" → "))} · up ${esc(proc.uptime)} · rss ${esc(fmtBytes(proc.rss_bytes))}</div>
         ${stop}
         <div class="pills">${pills}</div>
         ${table}
@@ -131,11 +139,24 @@ function render() {
   view.innerHTML = warnings + (projects || "<section>no sockets</section>");
 }
 
+let inFlight = false;
 async function refresh() {
-  const response = await fetch("/api/topology", { cache: "no-store" });
-  latest = await response.json();
-  source.textContent = `source ${latest.socket_source || "unknown"} · 127.0.0.1 only`;
-  render();
+  if (inFlight) return;
+  inFlight = true;
+  try {
+    const response = await fetch("/api/topology", { cache: "no-store" });
+    if (!response.ok) {
+      source.textContent = `error ${response.status} · 127.0.0.1 only`;
+      return;
+    }
+    latest = await response.json();
+    source.textContent = `source ${latest.socket_source || "unknown"} · 127.0.0.1 only`;
+    render();
+  } catch (_err) {
+    source.textContent = "disconnected · retrying";
+  } finally {
+    inFlight = false;
+  }
 }
 
 query.addEventListener("input", render);

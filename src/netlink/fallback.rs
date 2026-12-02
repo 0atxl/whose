@@ -1,4 +1,6 @@
+use std::io::Read;
 use std::process::Command;
+use std::thread;
 use std::time::Duration;
 
 use super::parse::{parse_lsof_field, parse_netstat, parse_ss};
@@ -8,7 +10,7 @@ use crate::model::SocketRec;
 /// macOS and any host where `NETLINK_SOCK_DIAG` is unavailable.
 /// Prefers `lsof -F`, then `ss`, then `netstat`. There is no `tcp_info`.
 pub fn from_commands() -> Result<Vec<SocketRec>> {
-    if let Some(text) = run("lsof", &["-n", "-P", "-F", "pcPTtin", "-iTCP", "-iUDP"]) {
+    if let Some(text) = run("lsof", &["-n", "-P", "-F", "pcftPTin", "-iTCP", "-iUDP"]) {
         let sockets = parse_lsof_field(&text);
         if !sockets.is_empty() || text.contains('\n') {
             return Ok(sockets);
@@ -41,20 +43,25 @@ fn run(program: &str, args: &[&str]) -> Option<String> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .ok()?;
+    // Drain stdout concurrently while waiting so large outputs (> pipe buffer)
+    // cannot deadlock the child before exit.
+    let mut stdout = child.stdout.take()?;
+    let reader = thread::spawn(move || {
+        let mut output = String::new();
+        let _ = stdout.read_to_string(&mut output);
+        output
+    });
     let finished = wait_timeout(&mut child, Duration::from_secs(3));
     match finished {
-        Some(Ok(status)) if status.success() => {
-            let mut output = String::new();
-            if let Some(mut stdout) = child.stdout.take() {
-                use std::io::Read;
-                let _ = stdout.read_to_string(&mut output);
-            }
-            Some(output)
+        Some(Ok(status)) if status.success() => reader.join().ok(),
+        Some(_) => {
+            let _ = reader.join();
+            None
         }
-        Some(_) => None,
         None => {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = reader.join();
             None
         }
     }

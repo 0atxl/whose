@@ -13,7 +13,7 @@ cargo build --release
 ./target/release/whose --help
 ```
 
-Rust 1.74 or newer. The useful path is Linux. On macOS the same binary builds and shells out to `lsof` or `netstat`; it will not have `tcp_info`.
+Rust 1.88 or newer. The primary path is Linux. On macOS the same binary builds and shells out to `lsof` or `netstat`; it will not have `tcp_info`.
 
 ## Usage
 
@@ -104,30 +104,30 @@ Nothing in this tool shells out to `lsof` or `ss` on Linux unless sock_diag itse
 
 ## How this is positioned
 
-| Tool | Unprivileged per-socket RTT / bytes | Repo and worktree | Safe free |
-| --- | --- | --- | --- |
-| **whose** | Yes, via sock_diag `INET_DIAG_INFO` | Yes, from cwd | Listener subtree, `--dry-run`, supervisor-aware |
-| `ss` / `lsof` | `ss -i` has the counters; no project context | No | No |
-| [Sonar](https://github.com/raskrebs/sonar) | No; it is a process and port registry, not a `tcp_info` reader | Yes. Groups are `repo@worktree`, with branch, and `sonar start --` launches a server already attributed to that checkout | Yes: `sonar kill --tree` and `--dry-run`. Ten MCP tools (`list_ports`, `inspect_port`, `list_sessions`, `claim_port`, `next_free_port`, `wait_for_port`, `health_check`, `tail_logs`, `dependency_graph`, `port_history`). Your own ports need no root; other users' ports need `sudo sonar list` |
-| portless | Shares a port through a proxy; it does not answer who owns it | n/a | n/a |
-| procs | Process list, not sockets | cwd only | No |
-| bandwhich | Bandwidth, often root | No | No |
-| [Little Snitch for Linux](https://github.com/obdev/littlesnitch-linux) | Connection firewall, not port ownership. eBPF programs are GPL-2.0; the daemon is proprietary and free to use | No | No. It needs root, BTF, and Linux 6.12 or newer |
-| RustNet | Rust traffic monitor | Limited | No |
+| Tool | Unprivileged per-socket `tcp_info` (RTT / bytes / idle) | Repo & worktree | Safe free & cleanup | Session / outbound visibility |
+| --- | --- | --- | --- | --- |
+| **whose** | Yes, in-process via Linux `sock_diag` `INET_DIAG_INFO` (including other users' sockets) | Yes, from cwd (`.git` + `commondir`) | Listener subtree, `--dry-run`, supervisor/DB guards, `whose sweep` | `whose outbound` + `whose run` session ledger (opt-in `--proxy` CONNECT hostnames) |
+| `ss` / `lsof` | `ss -i` has the counters; no project context | No | No | Raw socket dump |
+| [Sonar](https://github.com/raskrebs/sonar) | No (shells out to `ss`/`lsof`; other users' ports need `sudo sonar list`) | Yes (`repo@worktree`, `sonar start --`) | Yes (`--tree`, `--dry-run`, 10 MCP tools) | No outbound host view |
+| [portless](https://github.com/vercel-labs/portless) | Proxy router; does not inspect arbitrary ports | Named `.localhost` per worktree | `portless prune` for its own launched groups; MCP `2026-07-28` | Proxy routing |
+| [ports](https://github.com/pyjeebz/ports) / [Porthaven](https://github.com/KirtiJha/porthaven) / [killport](https://github.com/jorka/killport) | No `tcp_info` (Porthaven infers idle via connections + CPU) | Yes, project/session grouping | Guarded stop/kill + MCP tools | No outbound sock_diag flow ledger |
+| [egress-tap](https://github.com/canerinali/egress-tap) | No (proxy-based) | No | No | Local CONNECT proxy host:port + bytes per session |
+| [Little Snitch for Linux](https://github.com/obdev/littlesnitch-linux) / [RustNet](https://github.com/domcyrus/rustnet) | Privileged (root eBPF daemon / packet capture capabilities) | No / limited | No | Full DPI / firewall / packet-level monitoring |
 
-The gap is the join: socket stats and "which worktree's agent is this?" in one unprivileged query.
+`whose` does not try to be a firewall or a routing proxy. Its lane is a single unprivileged Linux binary that joins kernel socket telemetry (`tcp_info` RTT, bytes, idle time) with worktree ownership, agent-safe cleanup, and per-session ledgers.
 
 ## Layout
 
 ```
-src/netlink/    SOCK_DIAG_BY_FAMILY, tcp_info parse, lsof/ss/netstat fallback
-src/proc/       /proc stat, status, fd, cmdline, cwd, environ, cgroup
-src/context/    ancestry, git worktree, cgroup/compose/pm2, env redaction
-src/kill/       listener-subtree SIGTERM → poll → SIGKILL, with refusals
+src/netlink/    SOCK_DIAG_BY_FAMILY, destroy multicast, tcp_info parse, lsof/ss/netstat fallback
+src/proc/       /proc stat, status, fd, cmdline, cwd, environ, cgroup, subtree scan
+src/context/    ancestry, git worktree, cgroup/compose/pm2/systemd, env & argv redaction
+src/kill/       listener-subtree SIGTERM → poll → SIGKILL, refusals, two-tier sweep
+src/session/    whose run subreaper ledger, opt-in loopback CONNECT proxy, JSONL store
 src/outbound/   outbound sockets, CLOSE_WAIT and wildcard warnings
 src/tui/        ratatui dashboard
 src/web/        axum loopback page
-src/mcp.rs      stdio JSON-RPC
+src/mcp.rs      stdio JSON-RPC 2.0 (2026-07-28 stateless + legacy initialize)
 src/cli.rs      clap
 ```
 
@@ -150,4 +150,4 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-Integration tests on Linux cover ephemeral TCP and UDP listeners (pid, cmdline, cwd, inode), a hand-built linked worktree plus secret redaction through `/proc/<pid>/environ`, an established local connection's `tcp_info`, `whose` freeing a forked parent+child process group, the MCP stdio round trip, and the loopback dashboard.
+Integration tests on Linux cover ephemeral TCP and UDP listeners (pid, cmdline, cwd, inode), linked worktrees and cross-surface secret redaction (CLI, JSON, kill reports, dashboard, MCP), established socket `tcp_info` (`bytes_sent` and kernel `idle_ms` / `no_clients`), listener-subtree kills including non-interactive agent shells and session-leader refusal, `whose run` 100 ms connections + `--proxy` + subreaper leftovers, two-tier `whose sweep`, MCP `2026-07-28` and legacy stdio round trips, TUI `TestBackend` snapshots, and the loopback dashboard.

@@ -3,29 +3,30 @@ use std::fs;
 
 use crate::model::{
     is_listener, is_outbound_state, is_wildcard_ip, unknown_owner_group, FlowReport,
-    OutboundFilter, OutboundGroup, OwnerReport, SockState, SocketRec, TcpInfoOut,
+    OutboundFilter, OutboundGroup, OwnerReport, Proto, SockState, SocketRec, TcpInfoOut,
 };
 
 /// Close-wait sockets at or above this count are reported as a leak warning.
 pub const CLOSE_WAIT_FLAG: usize = 5;
 
 pub struct ListenIndex {
-    pub by_pid: HashMap<u32, HashSet<u16>>,
-    pub any: HashSet<u16>,
+    pub by_pid: HashMap<u32, HashSet<(Proto, u16)>>,
+    pub any: HashSet<(Proto, u16)>,
     pub ephemeral: (u16, u16),
 }
 
 impl ListenIndex {
     pub fn from_sockets(sockets: &[SocketRec]) -> Self {
-        let mut by_pid: HashMap<u32, HashSet<u16>> = HashMap::new();
+        let mut by_pid: HashMap<u32, HashSet<(Proto, u16)>> = HashMap::new();
         let mut any = HashSet::new();
         for sock in sockets {
             if !is_listener(sock) {
                 continue;
             }
-            any.insert(sock.local_port);
+            let key = (sock.protocol, sock.local_port);
+            any.insert(key);
             for pid in &sock.pids {
-                by_pid.entry(*pid).or_default().insert(sock.local_port);
+                by_pid.entry(*pid).or_default().insert(key);
             }
         }
         Self {
@@ -162,21 +163,22 @@ fn group_from_owner(pid: u32, uid: u32, owner: Option<&OwnerReport>) -> Outbound
 }
 
 pub(crate) fn is_inbound(sock: &SocketRec, listens: &ListenIndex) -> bool {
+    let key = (sock.protocol, sock.local_port);
     if sock.pids.is_empty() {
-        return listens.any.contains(&sock.local_port);
+        return listens.any.contains(&key);
     }
     let same_process = sock.pids.iter().any(|pid| {
         listens
             .by_pid
             .get(pid)
-            .is_some_and(|ports| ports.contains(&sock.local_port))
+            .is_some_and(|ports| ports.contains(&key))
     });
     if same_process {
         return true;
     }
     let (start, end) = listens.ephemeral;
     let ephemeral = sock.local_port >= start && sock.local_port <= end;
-    !ephemeral && listens.any.contains(&sock.local_port)
+    !ephemeral && listens.any.contains(&key)
 }
 
 fn ephemeral_range() -> (u16, u16) {

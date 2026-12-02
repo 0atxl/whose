@@ -406,3 +406,168 @@ impl Drop for RawGuard {
         let _ = disable_raw_mode();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{FlowReport, PortBrief, ProjectNode};
+    use ratatui::backend::TestBackend;
+
+    fn sample_topology() -> Topology {
+        Topology {
+            socket_source: "sock_diag".to_string(),
+            projects: vec![ProjectNode {
+                label: "app @ /work/app (main)".to_string(),
+                repo: Some("app".to_string()),
+                worktree: Some("/work/app".to_string()),
+                branch: Some("main".to_string()),
+                processes: vec![
+                    ProcessNode {
+                        pid: 1001,
+                        cmdline: "node server.js".to_string(),
+                        ancestry: vec![
+                            "systemd".to_string(),
+                            "zsh".to_string(),
+                            "node".to_string(),
+                        ],
+                        uptime: "2h".to_string(),
+                        rss_bytes: 16 * 1024 * 1024,
+                        supervisor: None,
+                        stop: None,
+                        env: Vec::new(),
+                        listens: vec![PortBrief {
+                            protocol: "tcp".to_string(),
+                            state: "LISTEN".to_string(),
+                            local: "127.0.0.1:3000".to_string(),
+                            port: 3000,
+                            exposure: "loopback".to_string(),
+                            warning: None,
+                            tcp: None,
+                            idle_ms: Some(14 * 60 * 1000),
+                            idle_status: Some("active".to_string()),
+                            active_clients: Some(1),
+                            bytes_sent: Some(2048),
+                            bytes_received: Some(1024),
+                        }],
+                        outbound: vec![FlowReport {
+                            protocol: "tcp".to_string(),
+                            state: "ESTABLISHED".to_string(),
+                            direction: "outbound".to_string(),
+                            local: "127.0.0.1:50000".to_string(),
+                            remote: "93.184.216.34:443".to_string(),
+                            uid: 1000,
+                            inode: 42,
+                            rtt_us: Some(15_000),
+                            rtt_ms: Some(15.0),
+                            total_retrans: Some(0),
+                            bytes_acked: Some(1024),
+                            bytes_received: Some(4096),
+                            bytes_sent: Some(1024),
+                            idle_ms: Some(2000),
+                        }],
+                    },
+                    ProcessNode {
+                        pid: 2002,
+                        cmdline: "python3 -m http.server 8000".to_string(),
+                        ancestry: vec!["systemd".to_string(), "python3".to_string()],
+                        uptime: "1h".to_string(),
+                        rss_bytes: 8 * 1024 * 1024,
+                        supervisor: None,
+                        stop: None,
+                        env: Vec::new(),
+                        listens: vec![PortBrief {
+                            protocol: "tcp".to_string(),
+                            state: "LISTEN".to_string(),
+                            local: "127.0.0.1:8000".to_string(),
+                            port: 8000,
+                            exposure: "loopback".to_string(),
+                            warning: None,
+                            tcp: None,
+                            idle_ms: None,
+                            idle_status: Some("no_clients".to_string()),
+                            active_clients: Some(0),
+                            bytes_sent: None,
+                            bytes_received: None,
+                        }],
+                        outbound: Vec::new(),
+                    },
+                ],
+            }],
+            warnings: Vec::new(),
+        }
+    }
+
+    fn render_screen(app: &App) -> String {
+        let backend = TestBackend::new(100, 20);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let rows = rows_of(app);
+        terminal.draw(|frame| draw(frame, app, &rows)).unwrap();
+        let buf = terminal.backend().buffer();
+        let mut out = String::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn tui_renders_list_filter_detail_outbound_and_confirm_prompt() {
+        let mut app = App {
+            data: sample_topology(),
+            outbound: false,
+            filter: String::new(),
+            filtering: false,
+            selected: 0,
+            detail: false,
+            confirm: None,
+            status: "j/down move  / filter  enter detail  o outbound  k kill  q quit".to_string(),
+            fetched: Instant::now(),
+        };
+
+        // 1. Listener list renders both rows with kernel idle & no clients badges.
+        let screen = render_screen(&app);
+        assert!(screen.contains("listeners"), "{screen}");
+        assert!(screen.contains(":3000"), "{screen}");
+        assert!(screen.contains("idle 14m"), "{screen}");
+        assert!(screen.contains(":8000"), "{screen}");
+        assert!(screen.contains("no clients (up 1h)"), "{screen}");
+
+        // 2. Filter narrows rows cleanly.
+        app.filtering = true;
+        app.filter = "8000".to_string();
+        let filtered = render_screen(&app);
+        assert!(filtered.contains("filter /8000"), "{filtered}");
+        assert!(filtered.contains(":8000"), "{filtered}");
+        assert!(!filtered.contains(":3000"), "{filtered}");
+
+        // 3. Detail pane displays ancestry and memory.
+        app.filtering = false;
+        app.filter.clear();
+        app.detail = true;
+        let detailed = render_screen(&app);
+        assert!(detailed.contains("node server.js"), "{detailed}");
+        assert!(detailed.contains("16.0 MiB"), "{detailed}");
+
+        // 4. Confirm prompt shows subtree wording and pinned port/pids.
+        app.confirm = Some(ConfirmKill {
+            port: 3000,
+            prompt: "kill listener subtree on :3000 (pids 1001)? y / n".to_string(),
+        });
+        let confirming = render_screen(&app);
+        assert!(
+            confirming.contains("kill listener subtree on :3000 (pids 1001)? y / n"),
+            "{confirming}"
+        );
+        assert!(!confirming.contains("process group"), "{confirming}");
+
+        // 5. Outbound view switches title and shows remote flow.
+        app.confirm = None;
+        app.outbound = true;
+        let outbound = render_screen(&app);
+        assert!(outbound.contains("whose outbound"), "{outbound}");
+        assert!(outbound.contains("93.184.216.34:443"), "{outbound}");
+    }
+}

@@ -61,7 +61,7 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
     Some(u64::from_ne_bytes(bytes.get(offset..end)?.try_into().ok()?))
 }
 
-/// Parse `lsof -nP -F pcPTtin` field output.
+/// Parse `lsof -nP -F pcftPTin` (or `pcPTtin`) field output.
 pub fn parse_lsof_field(text: &str) -> Vec<SocketRec> {
     let mut out = Vec::new();
     let mut pid: u32 = 0;
@@ -79,6 +79,15 @@ pub fn parse_lsof_field(text: &str) -> Vec<SocketRec> {
         match tag {
             'p' => {
                 pid = value.parse().unwrap_or(0);
+                proto = Proto::Tcp;
+                v6 = false;
+                inode = 0;
+                saw_state = false;
+                state = SockState::Close;
+            }
+            'f' => {
+                proto = Proto::Tcp;
+                v6 = false;
                 inode = 0;
                 saw_state = false;
                 state = SockState::Close;
@@ -91,12 +100,15 @@ pub fn parse_lsof_field(text: &str) -> Vec<SocketRec> {
                 };
             }
             't' => {
-                v6 = value.to_ascii_uppercase().contains("IPv6") || value == "IPv6";
+                let upper = value.to_ascii_uppercase();
+                v6 = upper.contains("IPV6");
             }
             'T' => {
-                if let Some(name) = value.split('=').nth(1) {
-                    state = SockState::from_name(name);
-                    saw_state = true;
+                if let Some((key, name)) = value.split_once('=') {
+                    if key == "ST" {
+                        state = SockState::from_name(name);
+                        saw_state = true;
+                    }
                 }
             }
             'i' => inode = value.parse().unwrap_or(0),
@@ -105,6 +117,11 @@ pub fn parse_lsof_field(text: &str) -> Vec<SocketRec> {
                 {
                     out.push(sock);
                 }
+                // Reset per-socket state so a prior TCP LISTEN does not bleed into a
+                // subsequent UDP socket even when `f` lines are omitted.
+                inode = 0;
+                saw_state = false;
+                state = SockState::Close;
             }
             _ => {}
         }
@@ -145,7 +162,7 @@ fn socket_from_name(
     Some(sock)
 }
 
-/// Parse `ss -H -ltnup` / `ss -H -tnup` lines.
+/// Parse `ss -H -tuanp` (with leading `Netid` column) and single-protocol `ss -H -tnp` lines.
 pub fn parse_ss(text: &str) -> Vec<SocketRec> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -153,36 +170,40 @@ pub fn parse_ss(text: &str) -> Vec<SocketRec> {
         if line.is_empty() {
             continue;
         }
-        let mut parts = line.split_whitespace();
-        let Some(state_tok) = parts.next() else {
-            continue;
-        };
-        let Some(recv_q) = parts.next() else {
-            continue;
-        };
-        if recv_q.chars().any(|c| !c.is_ascii_digit()) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 5 {
             continue;
         }
-        let Some(_send_q) = parts.next() else {
-            continue;
+        let is_digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+        let (netid, state_tok, local, remote, rest_start) =
+            if cols.len() >= 6 && is_digits(cols[2]) && is_digits(cols[3]) {
+                // Multi-protocol form: Netid State Recv-Q Send-Q Local Peer [Process...]
+                (Some(cols[0]), cols[1], cols[4], cols[5], 6)
+            } else if is_digits(cols[1]) && is_digits(cols[2]) {
+                // Single-protocol form: State Recv-Q Send-Q Local Peer [Process...]
+                (None, cols[0], cols[3], cols[4], 5)
+            } else {
+                continue;
+            };
+        let proto = match netid.map(|n| n.to_ascii_lowercase()) {
+            Some(ref n) if n.starts_with("tcp") => Proto::Tcp,
+            Some(ref n) if n.starts_with("udp") => Proto::Udp,
+            Some(_) => continue,
+            None => {
+                let lower = line.to_ascii_lowercase();
+                if state_tok.eq_ignore_ascii_case("UNCONN") || lower.contains("udp") {
+                    Proto::Udp
+                } else {
+                    Proto::Tcp
+                }
+            }
         };
-        let Some(local) = parts.next() else {
-            continue;
-        };
-        let Some(remote) = parts.next() else {
-            continue;
-        };
-        let rest = parts.collect::<Vec<_>>().join(" ");
-        let state = SockState::from_name(state_tok);
-        let lower = line.to_ascii_lowercase();
-        let proto = if state_tok.eq_ignore_ascii_case("UNCONN")
-            || state_tok.eq_ignore_ascii_case("udp")
-            || lower.contains("udp")
-        {
-            Proto::Udp
+        let rest = if cols.len() > rest_start {
+            cols[rest_start..].join(" ")
         } else {
-            Proto::Tcp
+            String::new()
         };
+        let state = SockState::from_name(state_tok);
         let family = if local.starts_with('[') || local.starts_with("::") {
             Family::V6
         } else {
@@ -192,7 +213,6 @@ pub fn parse_ss(text: &str) -> Vec<SocketRec> {
         else {
             continue;
         };
-        // split_endpoints on "local->remote" works. But remote might already be the peer.
         let mut sock = SocketRec::new(
             proto,
             family,
@@ -425,6 +445,8 @@ fn parse_port_star(text: &str) -> Option<u16> {
 }
 
 fn parse_ip(text: &str, family: Family) -> Option<IpAddr> {
+    // Strip Linux interface scope suffix such as `127.0.0.53%lo` or `fe80::1%eth0`.
+    let text = text.split('%').next().unwrap_or(text);
     if text == "*" || text == "0.0.0.0" {
         return Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     }
@@ -434,7 +456,6 @@ fn parse_ip(text: &str, family: Family) -> Option<IpAddr> {
     if let Ok(ip) = text.parse::<IpAddr>() {
         return Some(ip);
     }
-    // `*` already handled. Fall back to the family unspecified address.
     let _ = family;
     None
 }
@@ -479,15 +500,16 @@ mod tests {
         let text = "\
 p4242
 cnode
+f21
 PTCP
 tIPv4
 TST=LISTEN
 i99887
 n127.0.0.1:3000
+f22
 PUDP
-tIPv4
-i111
-n127.0.0.1:5353
+tIPv6
+n[::1]:5353
 ";
         let socks = parse_lsof_field(text);
         assert_eq!(socks.len(), 2);
@@ -496,6 +518,9 @@ n127.0.0.1:5353
         assert_eq!(socks[0].inode, 99887);
         assert_eq!(socks[0].pids, vec![4242]);
         assert_eq!(socks[1].protocol, Proto::Udp);
+        assert_eq!(socks[1].family, Family::V6);
+        assert_eq!(socks[1].state, SockState::Close);
+        assert_eq!(socks[1].inode, 0);
         assert_eq!(socks[1].local_port, 5353);
         assert_eq!(socks[1].pids, vec![4242]);
     }
@@ -512,6 +537,26 @@ UNCONN 0 0 127.0.0.1:5353 0.0.0.0:* users:((\"python\",pid=3,fd=5))\n";
         assert_eq!(socks[1].state, SockState::Established);
         assert_eq!(socks[1].remote_port, 3000);
         assert_eq!(socks[2].protocol, Proto::Udp);
+
+        // Real `ss -H -tuanp` output includes a leading Netid column and `%lo` scope.
+        let ss_tuanp = "\
+tcp LISTEN 0 128 127.0.0.1:3000 0.0.0.0:* users:((\"node\",pid=4242,fd=21))
+udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:* users:((\"systemd-resolve\",pid=700,fd=14))
+tcp LISTEN 0 511 [::1]:8080 [::]:* users:((\"python3\",pid=88,fd=3))
+";
+        let socks = parse_ss(ss_tuanp);
+        assert_eq!(socks.len(), 3);
+        assert_eq!(socks[0].protocol, Proto::Tcp);
+        assert_eq!(socks[0].local_port, 3000);
+        assert_eq!(socks[0].pids, vec![4242]);
+        assert_eq!(socks[1].protocol, Proto::Udp);
+        assert_eq!(
+            socks[1].local_addr,
+            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 53))
+        );
+        assert_eq!(socks[1].local_port, 53);
+        assert_eq!(socks[2].family, Family::V6);
+        assert_eq!(socks[2].local_port, 8080);
 
         let netstat = "\
 tcp        0      0 127.0.0.1:3000          0.0.0.0:*               LISTEN      4242/node

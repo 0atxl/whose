@@ -1,7 +1,16 @@
 use super::{EnvPair, SupervisorInfo};
 
+/// Properties of a systemd unit queried only when a listener shares `whose`'s
+/// own `.service` cgroup, to distinguish a sibling dev server from a restarting MainPID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemdUnitState {
+    pub main_pid: u32,
+    pub restart: String,
+}
+
 /// Facts used to attribute a process to systemd, compose, pm2, or a container.
 pub struct SupervisorFacts<'a> {
+    pub pid: u32,
     pub comm: &'a str,
     pub args0: &'a str,
     pub exe: &'a str,
@@ -11,6 +20,56 @@ pub struct SupervisorFacts<'a> {
     pub environ: &'a [(String, String)],
     pub ancestry_comms: &'a [String],
     pub self_cgroup: &'a str,
+    pub same_unit_state: Option<&'a SystemdUnitState>,
+}
+
+pub fn parse_systemctl_show(text: &str) -> Option<SystemdUnitState> {
+    let mut main_pid: Option<u32> = None;
+    let mut restart: Option<String> = None;
+    for line in text.lines() {
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        match key.trim() {
+            "MainPID" => main_pid = val.trim().parse().ok(),
+            "Restart" => restart = Some(val.trim().to_string()),
+            _ => {}
+        }
+    }
+    Some(SystemdUnitState {
+        main_pid: main_pid?,
+        restart: restart.unwrap_or_else(|| "no".to_string()),
+    })
+}
+
+pub fn systemd_service_unit(cgroup: &str) -> Option<(String, bool)> {
+    let unit = specific_service(cgroup)?;
+    let user = cgroup.contains("/user.slice/") || cgroup.contains("user@");
+    Some((unit, user))
+}
+
+#[cfg(target_os = "linux")]
+pub fn query_systemd_unit(unit: &str, user: bool) -> Option<SystemdUnitState> {
+    let mut cmd = std::process::Command::new("systemctl");
+    if user {
+        cmd.arg("--user");
+    }
+    let output = cmd
+        .args(["show", "-p", "MainPID,Restart", unit])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_systemctl_show(&text)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn query_systemd_unit(_unit: &str, _user: bool) -> Option<SystemdUnitState> {
+    None
 }
 
 pub fn filter_env(env: &[(String, String)], show_secrets: bool) -> Vec<EnvPair> {
@@ -404,7 +463,8 @@ fn systemd(facts: &SupervisorFacts<'_>) -> Option<SupervisorInfo> {
     // A unit that also contains this whose process is the ambient runner or
     // session (for example GitHub's hosted-compute-agent.service). Stopping
     // that unit would kill the agent, and systemd will not respawn a sibling
-    // dev server inside it. Only a *different* unit blocks the kill.
+    // dev server inside it — UNLESS the listener is that unit's MainPID with
+    // Restart= enabled, in which case systemd would respawn it.
     let same_unit = specific_service(facts.self_cgroup).as_deref() == Some(unit.as_str());
     let user = facts.cgroup.contains("/user.slice/") || facts.cgroup.contains("user@");
     let stop = if user {
@@ -412,7 +472,20 @@ fn systemd(facts: &SupervisorFacts<'_>) -> Option<SupervisorInfo> {
     } else {
         format!("systemctl stop {unit}")
     };
-    let detail = if same_unit {
+    let same_unit_restarting_main = same_unit
+        && facts.same_unit_state.is_some_and(|state| {
+            state.main_pid != 0
+                && state.main_pid == facts.pid
+                && !state.restart.eq_ignore_ascii_case("no")
+        });
+    let blocks_kill = !same_unit || same_unit_restarting_main;
+    let detail = if same_unit_restarting_main {
+        let restart = facts
+            .same_unit_state
+            .map(|s| s.restart.as_str())
+            .unwrap_or("always");
+        format!("{unit} MainPID with Restart={restart}; signaling would restart the unit")
+    } else if same_unit {
         format!("{unit} also contains whose; signaling a sibling does not restart the unit")
     } else {
         format!("cgroup unit {unit}")
@@ -422,7 +495,7 @@ fn systemd(facts: &SupervisorFacts<'_>) -> Option<SupervisorInfo> {
         name: unit,
         stop,
         detail,
-        blocks_kill: !same_unit,
+        blocks_kill,
     })
 }
 
@@ -578,6 +651,7 @@ mod tests {
         self_cgroup: &'a str,
     ) -> SupervisorFacts<'a> {
         SupervisorFacts {
+            pid: 4242,
             comm,
             args0,
             exe: args0,
@@ -586,6 +660,7 @@ mod tests {
             environ: env,
             ancestry_comms: ancestry,
             self_cgroup,
+            same_unit_state: None,
         }
     }
 
@@ -769,6 +844,23 @@ mod tests {
         assert!(
             !sibling.blocks_kill,
             "a service that also contains whose is not a respawn supervisor"
+        );
+
+        let parsed_state = parse_systemctl_show("Restart=always\nMainPID=4242\n").unwrap();
+        assert_eq!(parsed_state.main_pid, 4242);
+        assert_eq!(parsed_state.restart, "always");
+        let mut main_facts = facts("agent", "agent", hosted, &[], &[], hosted);
+        main_facts.same_unit_state = Some(&parsed_state);
+        let restarting_main = classify(&main_facts).unwrap();
+        assert!(
+            restarting_main.blocks_kill,
+            "same-unit MainPID with Restart=always must block without --force"
+        );
+        let no_restart = parse_systemctl_show("Restart=no\nMainPID=4242\n").unwrap();
+        main_facts.same_unit_state = Some(&no_restart);
+        assert!(
+            !classify(&main_facts).unwrap().blocks_kill,
+            "same-unit MainPID with Restart=no should not block"
         );
 
         let session = classify(&facts(

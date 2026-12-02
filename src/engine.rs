@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::SystemTime;
 
-use crate::context::{ancestry, classify, filter_env, find_git, redact_cmdline, SupervisorFacts};
+use crate::context::{
+    ancestry, classify, filter_env, find_git, query_systemd_unit, redact_cmdline,
+    systemd_service_unit, SupervisorFacts, SystemdUnitState,
+};
 use crate::error::Result;
 use crate::model::{
     exposure_of, exposure_warning, format_addr, format_uptime, is_listener, is_outbound_state,
@@ -23,6 +26,7 @@ struct World {
     page_size: u64,
     boot: SystemTime,
     self_cgroup: String,
+    self_unit_state: Option<SystemdUnitState>,
     self_uid: u32,
     source: String,
 }
@@ -60,6 +64,19 @@ fn load(want_details: impl Fn(&SocketRec) -> bool) -> Result<World> {
             proc::fill_details(proc);
         }
     }
+    // Only query systemd unit properties if `whose` itself runs inside a `.service`
+    // AND at least one detailed process shares that exact unit.
+    let self_unit = systemd_service_unit(&snap.self_cgroup);
+    let self_unit_state = self_unit.and_then(|(unit, user)| {
+        let shared = procs.values().any(|p| {
+            p.details && systemd_service_unit(&p.cgroup).is_some_and(|(other, _)| other == unit)
+        });
+        if shared {
+            query_systemd_unit(&unit, user)
+        } else {
+            None
+        }
+    });
     Ok(World {
         sockets,
         procs,
@@ -68,6 +85,7 @@ fn load(want_details: impl Fn(&SocketRec) -> bool) -> Result<World> {
         page_size: snap.page_size,
         boot: snap.boot,
         self_cgroup: snap.self_cgroup,
+        self_unit_state,
         self_uid: nix::unistd::geteuid().as_raw(),
         source,
     })
@@ -494,6 +512,7 @@ fn owner_report(world: &World, pid: u32, opts: &QueryOpts) -> Option<OwnerReport
     let chain = ancestry(&world.procs, pid);
     let ancestry_comms: Vec<String> = chain.iter().map(|item| item.comm.clone()).collect();
     let supervisor = classify(&SupervisorFacts {
+        pid,
         comm: &proc.comm,
         args0: &args0,
         exe: &exe,
@@ -502,6 +521,7 @@ fn owner_report(world: &World, pid: u32, opts: &QueryOpts) -> Option<OwnerReport
         environ: &proc.environ,
         ancestry_comms: &ancestry_comms,
         self_cgroup: &world.self_cgroup,
+        same_unit_state: world.self_unit_state.as_ref(),
     });
     let git = proc.cwd.as_deref().and_then(|cwd| find_git(Path::new(cwd)));
     let uptime_secs = uptime_of(proc, world);
