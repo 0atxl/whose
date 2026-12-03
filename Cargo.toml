@@ -33,3 +33,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["a
 netlink-packet-core = "0.7"
 netlink-packet-sock-diag = "0.4"
 netlink-sys = "0.8"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

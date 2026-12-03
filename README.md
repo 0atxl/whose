@@ -6,11 +6,14 @@ Whose port or socket is this? (`whose :3000`)
 
 ## Install
 
+Prebuilt binaries for Linux (`x86_64` static musl / gnu, `aarch64` static musl) and macOS (`arm64`, `x86_64`) are published on [GitHub Releases](https://github.com/0atxl/whose/releases).
+
+Or install from source:
+
 ```bash
+cargo install --git https://github.com/0atxl/whose
+# or from a local checkout
 cargo install --path .
-# or
-cargo build --release
-./target/release/whose --help
 ```
 
 Rust 1.88 or newer. The primary path is Linux. On macOS the same binary builds and shells out to `lsof` or `netstat`; it will not have `tcp_info`.

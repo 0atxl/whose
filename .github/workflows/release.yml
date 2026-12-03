@@ -1,0 +1,118 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check tag matches Cargo.toml version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          pkg_ver="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+          tag_ver="${TAG#v}"
+          if [[ "${tag_ver}" != "${pkg_ver}" && "${tag_ver}" != "${pkg_ver}-"* ]]; then
+            echo "Tag ${TAG} does not match Cargo.toml version ${pkg_ver}" >&2
+            exit 1
+          fi
+      - name: fmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: test
+        run: cargo test --locked
+
+  build:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            run_smoke: true
+            install_musl: true
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            run_smoke: true
+            install_musl: false
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            run_smoke: true
+            install_musl: true
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            run_smoke: true
+            install_musl: false
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            run_smoke: false
+            install_musl: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install musl tools
+        if: matrix.install_musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Smoke test binary
+        if: matrix.run_smoke
+        run: |
+          ./target/${{ matrix.target }}/release/whose --version
+          ./target/${{ matrix.target }}/release/whose ls --json > /dev/null
+      - name: Package tarball
+        env:
+          TAG: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          pkg="whose-${TAG}-${TARGET}"
+          mkdir -p "dist/${pkg}"
+          cp "target/${TARGET}/release/whose" "dist/${pkg}/whose"
+          cp README.md LICENSE "dist/${pkg}/"
+          tar -C dist -czf "${pkg}.tar.gz" "${pkg}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: whose-${{ matrix.target }}
+          path: whose-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate checksums and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          LC_ALL: C
+        run: |
+          cd artifacts
+          sha256sum *.tar.gz > SHA256SUMS.txt
+          flags=(--repo "${GH_REPO}" --verify-tag --title "${TAG}" --generate-notes)
+          if [[ "${TAG}" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "${TAG}" *.tar.gz SHA256SUMS.txt "${flags[@]}"
