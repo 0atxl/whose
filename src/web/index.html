@@ -24,25 +24,31 @@ try {
       color-scheme: light;
     }
 
-    /* Stepped Surface Ladder — Obsidian Dark & Tactile Daylight Paper */
     --bg: light-dark(#f4f4f6, #111113);
     --card: light-dark(#ffffff, #18181b);
-    --elevated: light-dark(#ffffff, #232328);
+    --elevated: light-dark(#ffffff, #242429);
     --recessed: light-dark(#ececef, #1d1d21);
     --well: light-dark(#f7f7f9, #131316);
     --row-hover: light-dark(#f6f6f8, #1f1f24);
-    --row-selected: light-dark(#eef2f7, #23242b);
+    --row-selected: light-dark(#eef2f8, #24262e);
 
     --border: light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07));
-    --border-strong: light-dark(rgb(0 0 0 / 0.13), rgb(255 255 255 / 0.12));
-    --card-shadow: light-dark(0 1px 3px rgb(0 0 0 / 0.05), 0 0 0 transparent);
+    --border-strong: light-dark(rgb(0 0 0 / 0.13), rgb(255 255 255 / 0.13));
+    --card-shadow: light-dark(0 1px 2px rgb(0 0 0 / 0.04), 0 0 0 transparent);
+    --popover-shadow: light-dark(
+      0 8px 24px -4px rgb(0 0 0 / 0.12), 0 2px 6px -1px rgb(0 0 0 / 0.06),
+      0 12px 28px -4px rgb(0 0 0 / 0.55), 0 2px 8px -1px rgb(0 0 0 / 0.35)
+    );
+    --seg-shadow: light-dark(
+      0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px rgb(0 0 0 / 0.04),
+      0 1px 3px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(255 255 255 / 0.06)
+    );
 
     --ink: light-dark(#18181b, #f4f4f6);
     --ink-2: light-dark(#52525b, #b4b4bc);
-    --muted: light-dark(#71717a, #7c7c86);
-    --faint: light-dark(#a1a1aa, #52525b);
+    --muted: light-dark(#71717a, #81818c);
+    --faint: light-dark(#a1a1aa, #565660);
 
-    /* Soft Tinted Vibrancy Accents */
     --blue: light-dark(#1d4ed8, #60a5fa);
     --blue-bg: light-dark(#e8f1fe, rgb(59 130 246 / 0.16));
     --amber: light-dark(#b45309, #f59e0b);
@@ -62,10 +68,18 @@ try {
 
     --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", ui-sans-serif, "Segoe UI", system-ui, sans-serif;
     --font-mono: "SF Mono", "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   }
 
   *, *::before, *::after { box-sizing: border-box; }
   [hidden] { display: none !important; }
+
+  html {
+    scrollbar-gutter: stable;
+  }
 
   html, body {
     margin: 0;
@@ -78,7 +92,7 @@ try {
     text-rendering: optimizeLegibility;
   }
 
-  button, input, select {
+  button, input {
     font: inherit;
     color: inherit;
   }
@@ -93,6 +107,12 @@ try {
   :focus-visible {
     outline: 2px solid var(--blue);
     outline-offset: 2px;
+  }
+
+  .ico {
+    display: inline-block;
+    flex-shrink: 0;
+    vertical-align: middle;
   }
 
   .mono {
@@ -113,7 +133,7 @@ try {
   .topbar {
     position: sticky;
     top: 0;
-    z-index: 20;
+    z-index: 30;
     background: var(--bg);
     border-bottom: 1px solid var(--border);
   }
@@ -125,7 +145,7 @@ try {
     padding: 0 20px;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 
   .brand {
@@ -149,8 +169,8 @@ try {
 
   .brand h1 {
     margin: 0;
-    font-size: 15px;
-    font-weight: 650;
+    font-size: 14.5px;
+    font-weight: 600;
     letter-spacing: -0.02em;
     color: var(--ink);
   }
@@ -176,7 +196,7 @@ try {
     background: var(--recessed);
     border: 1px solid var(--border);
     color: var(--muted);
-    font: 400 12px/1 var(--font-mono);
+    font: 400 11.5px/1 var(--font-mono);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -198,17 +218,17 @@ try {
     background: var(--card);
     border: 1px solid var(--border);
     color: var(--ink-2);
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 500;
     white-space: nowrap;
-    transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+    transition:
+      background-color 150ms ease,
+      border-color 150ms ease,
+      color 150ms ease,
+      transform 150ms var(--ease-out);
   }
 
-  .top-btn:hover {
-    background: var(--elevated);
-    border-color: var(--border-strong);
-    color: var(--ink);
-  }
+  .top-btn:active { transform: scale(0.97); }
 
   .top-btn[aria-pressed="true"] {
     background: var(--elevated);
@@ -227,7 +247,6 @@ try {
     padding: 0;
   }
 
-  /* Theme toggle icon visibility */
   .theme-toggle .icon-sun { display: none; }
   .theme-toggle .icon-moon { display: inline-flex; }
   @media (prefers-color-scheme: dark) {
@@ -241,19 +260,19 @@ try {
   .shell {
     max-width: 1120px;
     margin: 0 auto;
-    padding: 18px 20px 64px;
+    padding: 20px 20px 64px;
   }
 
   .workspace {
     display: grid;
-    grid-template-columns: minmax(0, 760px);
+    grid-template-columns: minmax(0, 740px);
     justify-content: center;
     gap: 16px;
-    align-items: start;
+    align-items: stretch;
   }
 
   .workspace.inspector-open {
-    grid-template-columns: minmax(0, 1fr) 368px;
+    grid-template-columns: minmax(0, 1fr) 372px;
     justify-content: stretch;
   }
 
@@ -264,7 +283,13 @@ try {
     min-width: 0;
   }
 
-  /* ── Elevated Card Primitive ─────────────────────────────────────── */
+  .inspector-wrap {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── Card Primitive ──────────────────────────────────────────────── */
   .card {
     background: var(--card);
     border: 1px solid var(--border);
@@ -278,19 +303,20 @@ try {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 14px 6px;
+    padding: 11px 14px 6px;
   }
 
   .triage-label {
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 500;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--muted);
   }
 
   .triage-count {
-    font: 500 11.5px/1 var(--font-mono);
+    font: 400 11.5px/1 var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: var(--blue);
   }
 
@@ -309,15 +335,15 @@ try {
     padding: 8px 8px;
     border-radius: 8px;
     text-align: left;
-    transition: background-color 0.1s;
+    transition: background-color 140ms ease, transform 140ms var(--ease-out);
   }
 
-  .triage-item:hover { background: var(--row-hover); }
+  .triage-item:active { transform: scale(0.992); }
 
   .triage-ico {
     width: 30px;
     height: 30px;
-    border-radius: 50%;
+    border-radius: 8px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -338,7 +364,7 @@ try {
 
   .triage-title {
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--ink);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -347,6 +373,7 @@ try {
 
   .triage-detail {
     font-size: 12px;
+    font-weight: 400;
     color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -358,7 +385,7 @@ try {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 500;
   }
 
@@ -366,66 +393,119 @@ try {
   .triage-cta.bad { color: var(--red); }
   .triage-cta.info { color: var(--blue); }
 
-  /* ── Recessed Segmented Pill Bar ─────────────────────────────────── */
-  .seg-bar {
+  /* ── Segmented Pill Bar with GPU Clip-Path Sliding Indicator ─────── */
+  .seg-shell {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: 6px;
+  }
+
+  .seg-bar {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 2px;
     padding: 4px;
     border-radius: 10px;
     background: var(--recessed);
     border: 1px solid var(--border);
-    overflow-x: auto;
-    scrollbar-width: none;
   }
-  .seg-bar::-webkit-scrollbar { display: none; }
+
+  .seg-indicator {
+    position: absolute;
+    inset: 4px;
+    border-radius: 7px;
+    background: var(--elevated);
+    box-shadow: var(--seg-shadow);
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0;
+    clip-path: inset(0px 100% 0px 0px round 7px);
+  }
+
+  .seg-indicator[data-ready="true"] {
+    opacity: 1;
+    transition:
+      clip-path 220ms var(--ease-in-out),
+      opacity 140ms var(--ease-out);
+  }
+
+  .seg-indicator[data-snap="true"] {
+    opacity: 1;
+    transition: none;
+  }
 
   .seg-pill {
+    position: relative;
+    z-index: 1;
     flex: none;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     height: 30px;
-    padding: 0 11px;
+    padding: 0 10px;
     border-radius: 7px;
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--ink-2);
-    transition: background-color 0.12s, color 0.12s;
+    white-space: nowrap;
+    transition: color 160ms ease, transform 140ms var(--ease-out);
   }
 
-  .seg-pill:hover { color: var(--ink); }
-
-  .seg-pill[aria-selected="true"] {
-    background: var(--elevated);
-    color: var(--ink);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
-  }
+  .seg-pill:active { transform: scale(0.97); }
+  .seg-pill .ico { color: var(--muted); transition: color 160ms ease; }
+  .seg-pill[aria-selected="true"] { color: var(--ink); }
+  .seg-pill[aria-selected="true"] .ico { color: var(--ink); }
 
   .seg-badge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     min-width: 18px;
-    height: 18px;
+    height: 17px;
     padding: 0 5px;
     border-radius: 999px;
     background: var(--pill-bg);
     color: var(--muted);
-    font: 500 11px/1 var(--font-mono);
+    font: 400 11px/1 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    transition: background-color 160ms ease, color 160ms ease;
   }
 
   .seg-pill[aria-selected="true"] .seg-badge {
     background: var(--blue-bg);
     color: var(--blue);
+    font-weight: 500;
   }
 
   .seg-badge.warn {
     background: var(--amber-bg);
     color: var(--amber);
+    font-weight: 500;
   }
 
-  /* ── Filter & Grouping Controls ──────────────────────────────────── */
+  .seg-more-wrap {
+    position: relative;
+    margin-left: auto;
+    z-index: 2;
+    flex-shrink: 0;
+  }
+
+  .seg-more-btn {
+    padding: 0 8px;
+  }
+
+  .seg-more-btn .chev {
+    transition: transform 180ms var(--ease-out);
+  }
+  .seg-more-btn[aria-expanded="true"] .chev {
+    transform: rotate(180deg);
+  }
+
+  /* ── Controls Row & Custom Headless Popover Select ───────────────── */
   .controls-row {
     display: flex;
     align-items: center;
@@ -435,11 +515,12 @@ try {
   .search-wrap {
     position: relative;
     flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
   }
 
-  .search-wrap svg {
+  .search-wrap .search-ico {
     position: absolute;
     left: 11px;
     color: var(--muted);
@@ -449,13 +530,14 @@ try {
   .search-input {
     width: 100%;
     height: 34px;
-    padding: 0 30px 0 32px;
+    padding: 0 32px 0 32px;
     border-radius: 9px;
     border: 1px solid var(--border);
     background: var(--recessed);
     color: var(--ink);
     font-size: 13px;
-    transition: border-color 0.12s, background-color 0.12s;
+    font-weight: 400;
+    transition: border-color 150ms ease, background-color 150ms ease;
   }
 
   .search-input::placeholder { color: var(--muted); }
@@ -478,7 +560,7 @@ try {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font: 11px/1 var(--font-mono);
+    font: 400 11px/1 var(--font-mono);
     pointer-events: none;
   }
 
@@ -486,34 +568,177 @@ try {
     position: absolute;
     right: 6px;
     display: none;
-    width: 20px;
-    height: 20px;
-    border-radius: 5px;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
     align-items: center;
     justify-content: center;
     color: var(--muted);
-    font-size: 14px;
   }
-  .search-clear:hover { background: var(--pill-bg); color: var(--ink); }
   .search-wrap.has-query .search-kbd { display: none; }
   .search-wrap.has-query .search-clear { display: inline-flex; }
 
-  .sort-select {
+  .popover-wrap {
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .select-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     height: 34px;
+    min-width: 132px;
     padding: 0 10px;
     border-radius: 9px;
     border: 1px solid var(--border);
     background: var(--card);
-    color: var(--ink-2);
-    font-size: 12.5px;
+    color: var(--ink);
+    font-size: 12px;
     font-weight: 500;
-    cursor: pointer;
+    white-space: nowrap;
+    transition:
+      background-color 150ms ease,
+      border-color 150ms ease,
+      transform 150ms var(--ease-out);
   }
-  .sort-select:hover { border-color: var(--border-strong); color: var(--ink); }
 
-  /* ── Borderless Worktree-Grouped List ────────────────────────────── */
+  .select-trigger:active { transform: scale(0.97); }
+  .select-trigger[aria-expanded="true"] {
+    border-color: var(--border-strong);
+    background: var(--elevated);
+  }
+
+  .select-trigger-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .select-trigger .ico { color: var(--muted); }
+  .select-trigger .chev {
+    color: var(--muted);
+    transition: transform 180ms var(--ease-out);
+  }
+  .select-trigger[aria-expanded="true"] .chev {
+    transform: rotate(180deg);
+  }
+
+  .popover-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 40;
+    min-width: 196px;
+    padding: 4px;
+    border-radius: 10px;
+    background: var(--elevated);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--popover-shadow);
+    transform-origin: top right;
+    opacity: 0;
+    transform: scale(0.95) translateY(-2px);
+    pointer-events: none;
+    visibility: hidden;
+    transition:
+      opacity 150ms var(--ease-out),
+      transform 150ms var(--ease-out),
+      visibility 0ms linear 150ms;
+  }
+
+  .popover-menu[data-open="true"] {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    pointer-events: auto;
+    visibility: visible;
+    transition:
+      opacity 180ms var(--ease-out),
+      transform 180ms var(--ease-out),
+      visibility 0ms;
+  }
+
+  .popover-section-label {
+    padding: 5px 8px 3px;
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .popover-divider {
+    height: 1px;
+    margin: 4px 4px;
+    background: var(--border);
+  }
+
+  .popover-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--ink-2);
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .popover-item .ico { color: var(--muted); }
+  .popover-item[data-highlighted="true"] {
+    background: var(--row-hover);
+    color: var(--ink);
+  }
+  .popover-item[aria-selected="true"],
+  .popover-item[aria-checked="true"] {
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .popover-item[aria-selected="true"] .ico,
+  .popover-item[aria-checked="true"] .ico {
+    color: var(--ink);
+  }
+
+  .popover-item-meta {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font: 400 11px/1 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .popover-check {
+    width: 14px;
+    height: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--blue);
+    opacity: 0;
+  }
+  .popover-item[aria-selected="true"] .popover-check,
+  .popover-item[aria-checked="true"] .popover-check {
+    opacity: 1;
+  }
+
+  /* ── Borderless Worktree-Grouped List Card ───────────────────────── */
   .list-card {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
     padding: 6px 0;
+  }
+
+  #list-root {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
   }
 
   .group-section + .group-section {
@@ -531,8 +756,6 @@ try {
     text-align: left;
   }
 
-  .group-toggle:hover .group-name { color: var(--ink); }
-
   .group-chev {
     color: var(--muted);
     display: inline-flex;
@@ -541,16 +764,16 @@ try {
     width: 14px;
     height: 14px;
     flex-shrink: 0;
+    transition: transform 160ms var(--ease-out);
   }
-  .group-toggle[aria-expanded="false"] .group-chev { transform: rotate(-90deg); }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .group-chev { transition: transform 0.14s ease; }
+  .group-toggle[aria-expanded="false"] .group-chev,
+  .fold-trigger[aria-expanded="false"] .group-chev {
+    transform: rotate(-90deg);
   }
 
   .group-name {
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: 13px;
+    font-weight: 500;
     color: var(--ink);
     letter-spacing: -0.01em;
   }
@@ -564,8 +787,8 @@ try {
     border-radius: 6px;
     background: var(--pill-bg);
     color: var(--pill-ink);
-    font: 500 11.5px/1 var(--font-mono);
-    max-width: 180px;
+    font: 400 11px/1 var(--font-mono);
+    max-width: 185px;
   }
 
   .branch-pill > span {
@@ -575,7 +798,7 @@ try {
   }
 
   .group-path {
-    font: 400 11.5px/1 var(--font-mono);
+    font: 400 11px/1 var(--font-mono);
     color: var(--faint);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -586,7 +809,7 @@ try {
   .group-count {
     margin-left: auto;
     min-width: 20px;
-    height: 20px;
+    height: 19px;
     padding: 0 6px;
     border-radius: 999px;
     background: var(--pill-bg);
@@ -594,7 +817,8 @@ try {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font: 500 11px/1 var(--font-mono);
+    font: 400 11px/1 var(--font-mono);
+    font-variant-numeric: tabular-nums;
     flex-shrink: 0;
   }
 
@@ -605,7 +829,7 @@ try {
     gap: 2px;
   }
 
-  /* Object-Oriented Service Row */
+  /* ── Object-Oriented Row ─────────────────────────────────────────── */
   .obj-row {
     width: 100%;
     display: flex;
@@ -613,15 +837,15 @@ try {
     gap: 11px;
     padding: 8px 8px;
     border-radius: 8px;
+    border: 1px solid transparent;
     text-align: left;
     cursor: pointer;
-    transition: background-color 0.1s;
+    transition: background-color 120ms ease, border-color 120ms ease;
   }
-
-  .obj-row:hover { background: var(--row-hover); }
 
   .obj-row[aria-selected="true"] {
     background: var(--row-selected);
+    border-color: var(--border);
   }
 
   .rt-badge {
@@ -632,7 +856,7 @@ try {
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    font: 700 10.5px/1 var(--font-ui);
+    font: 500 10.5px/1 var(--font-mono);
     letter-spacing: -0.02em;
   }
 
@@ -666,8 +890,8 @@ try {
   }
 
   .obj-title {
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: 13px;
+    font-weight: 500;
     color: var(--ink);
     letter-spacing: -0.01em;
     overflow: hidden;
@@ -685,8 +909,12 @@ try {
     border-radius: 6px;
     background: var(--blue-bg);
     color: var(--blue);
-    font: 600 11.5px/1 var(--font-mono);
+    font: 500 11px/1 var(--font-mono);
     font-variant-numeric: tabular-nums;
+    max-width: 210px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .proto-chip {
@@ -698,7 +926,7 @@ try {
     color: var(--muted);
     display: inline-flex;
     align-items: center;
-    font: 500 10px/1 var(--font-mono);
+    font: 400 10px/1 var(--font-mono);
     text-transform: uppercase;
   }
 
@@ -711,7 +939,7 @@ try {
     color: var(--amber);
     display: inline-flex;
     align-items: center;
-    font: 500 11px/1 var(--font-mono);
+    font: 500 10.5px/1 var(--font-mono);
   }
 
   .agent-chip {
@@ -723,9 +951,9 @@ try {
     color: var(--pill-ink);
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     font-size: 11px;
-    font-weight: 500;
+    font-weight: 400;
   }
 
   .obj-sub {
@@ -757,13 +985,12 @@ try {
   .obj-stat-top.bad { color: var(--red); }
 
   .obj-stat-sub {
-    font: 400 11.5px/1.3 var(--font-mono);
+    font: 400 11px/1.3 var(--font-mono);
     font-variant-numeric: tabular-nums;
     color: var(--muted);
     white-space: nowrap;
   }
 
-  /* Folded System / Other summary triggers */
   .fold-trigger {
     width: 100%;
     display: flex;
@@ -772,51 +999,92 @@ try {
     padding: 9px 14px;
     color: var(--muted);
     font-size: 12.5px;
+    font-weight: 400;
     text-align: left;
+    transition: color 120ms ease;
   }
 
-  .fold-trigger:hover { color: var(--ink-2); }
   .fold-title { font-weight: 500; color: var(--ink-2); }
   .fold-note { margin-left: auto; font-size: 11.5px; color: var(--faint); }
 
-  /* ── Outbound / Sessions / Sweep Special Toolbars ────────────────── */
   .sub-toolbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 8px 14px;
+    padding: 6px 14px 8px;
     border-bottom: 1px solid var(--border);
-    font-size: 12px;
+    font-size: 11.5px;
     color: var(--muted);
   }
 
-  .check-inline {
+  .sub-toggle-btn {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    color: var(--ink-2);
-    user-select: none;
-  }
-  .check-inline input { accent-color: var(--blue); }
-
-  .copy-mini {
-    height: 24px;
+    gap: 5px;
+    height: 22px;
     padding: 0 8px;
     border-radius: 6px;
     border: 1px solid var(--border);
     background: var(--recessed);
     color: var(--ink-2);
-    font: 500 11.5px/1 var(--font-mono);
-    white-space: nowrap;
+    font-size: 11px;
+    font-weight: 500;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms var(--ease-out);
   }
-  .copy-mini:hover { border-color: var(--border-strong); color: var(--ink); }
+  .sub-toggle-btn:active { transform: scale(0.97); }
+  .sub-toggle-btn[aria-pressed="true"] {
+    background: var(--blue-bg);
+    border-color: transparent;
+    color: var(--blue);
+  }
 
-  /* ── Floating Collapsible Right Inspector Card ───────────────────── */
+  /* ── Zero-Shift Copy Morph Button ────────────────────────────────── */
+  .morph-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .morph-stack {
+    display: inline-grid;
+    align-items: center;
+    justify-items: center;
+  }
+
+  .morph-face {
+    grid-area: 1 / 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition:
+      opacity 160ms var(--ease-out),
+      transform 160ms var(--ease-out);
+  }
+
+  .morph-done {
+    opacity: 0;
+    transform: scale(0.92);
+    color: var(--green);
+    pointer-events: none;
+  }
+
+  .morph-btn[data-copied="true"] .morph-idle {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+
+  .morph-btn[data-copied="true"] .morph-done {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  /* ── Persistent Collapsible Right Inspector Card ─────────────────── */
   .inspector {
     position: sticky;
     top: 70px;
-    max-height: calc(100dvh - 88px);
+    height: 100%;
+    max-height: calc(100svh - 88px);
+    min-height: 520px;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -847,9 +1115,10 @@ try {
 
   .insp-title {
     margin: 0;
-    font-size: 14.5px;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 500;
     color: var(--ink);
+    letter-spacing: -0.01em;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -857,6 +1126,7 @@ try {
 
   .insp-sub {
     font-size: 12px;
+    font-weight: 400;
     color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -871,10 +1141,10 @@ try {
     align-items: center;
     justify-content: center;
     color: var(--muted);
-    font-size: 16px;
     flex-shrink: 0;
+    transition: background-color 140ms ease, color 140ms ease, transform 140ms var(--ease-out);
   }
-  .insp-close:hover { background: var(--row-hover); color: var(--ink); }
+  .insp-close:active { transform: scale(0.94); }
 
   .insp-body {
     flex: 1;
@@ -887,10 +1157,27 @@ try {
   }
 
   .insp-empty {
-    padding: 36px 16px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 36px 20px;
     text-align: center;
     color: var(--muted);
     font-size: 12.5px;
+  }
+
+  .insp-empty-ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: var(--recessed);
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .insp-actions {
@@ -913,12 +1200,13 @@ try {
     font-size: 12px;
     font-weight: 500;
     text-decoration: none;
-    transition: background-color 0.1s, border-color 0.1s;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      transform 140ms var(--ease-out);
   }
-  .action-pill:hover {
-    background: var(--elevated);
-    border-color: var(--border-strong);
-  }
+  .action-pill:active { transform: scale(0.97); }
+  .action-pill .ico { color: var(--muted); }
 
   .insp-warn {
     display: flex;
@@ -933,7 +1221,13 @@ try {
     font-weight: 500;
   }
 
-  /* Integrated Liveline Chart Card Well */
+  .insp-warn.bad {
+    background: var(--red-bg);
+    border-color: var(--red-border);
+    color: var(--red);
+  }
+
+  /* ── Smooth Continuous Liveline Chart Well ───────────────────────── */
   .chart-well {
     border-radius: 9px;
     background: var(--well);
@@ -959,7 +1253,7 @@ try {
 
   .chart-canvas-wrap {
     position: relative;
-    height: 76px;
+    height: 82px;
     width: 100%;
   }
 
@@ -972,7 +1266,6 @@ try {
     cursor: crosshair;
   }
 
-  /* 4-up compact KPI strip */
   .kpi-strip {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -983,7 +1276,7 @@ try {
   }
 
   .kpi-cell {
-    padding: 8px 8px;
+    padding: 8px 6px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -992,12 +1285,15 @@ try {
   }
   .kpi-cell:last-child { border-right: 0; }
 
-  .kpi-k { font-size: 10.5px; color: var(--muted); }
+  .kpi-k { font-size: 10.5px; font-weight: 400; color: var(--muted); }
   .kpi-v {
-    font: 600 12px/1.2 var(--font-mono);
+    font: 500 12px/1.2 var(--font-mono);
     font-variant-numeric: tabular-nums;
     color: var(--ink);
     white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .insp-sec {
@@ -1011,7 +1307,7 @@ try {
     align-items: center;
     justify-content: space-between;
     font-size: 10.5px;
-    font-weight: 600;
+    font-weight: 500;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--muted);
@@ -1024,7 +1320,6 @@ try {
     letter-spacing: 0;
     color: var(--blue);
   }
-  .text-btn:hover { text-decoration: underline; }
 
   .code-well {
     padding: 8px 10px;
@@ -1035,10 +1330,11 @@ try {
     color: var(--ink-2);
     word-break: break-all;
     user-select: text;
+    white-space: pre-wrap;
   }
 
   .chain-line {
-    font: 400 12px/1.55 var(--font-mono);
+    font: 400 11.5px/1.55 var(--font-mono);
     color: var(--ink-2);
     word-break: break-word;
   }
@@ -1072,25 +1368,28 @@ try {
 
   /* ── Empty & Error Cards ─────────────────────────────────────────── */
   .state-box {
-    padding: 28px 18px;
+    flex: 1;
+    padding: 36px 18px;
     text-align: center;
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     gap: 8px;
     color: var(--muted);
   }
 
   .state-box h2 {
     margin: 0;
-    font-size: 14px;
-    font-weight: 600;
+    font-size: 13.5px;
+    font-weight: 500;
     color: var(--ink);
   }
 
   .state-box p {
     margin: 0;
     font-size: 12.5px;
+    font-weight: 400;
     max-width: 44ch;
   }
 
@@ -1107,13 +1406,13 @@ try {
     font-size: 12.5px;
   }
 
-  /* ── Compact Companion Bottom Dock (narrow / tiling-WM mode) ─────── */
+  /* ── Mobile Dock & Toast ─────────────────────────────────────────── */
   .mobile-dock {
     display: none;
     position: fixed;
     inset: auto 0 0;
     z-index: 30;
-    height: 48px;
+    height: 50px;
     padding: 0 8px;
     background: var(--card);
     border-top: 1px solid var(--border);
@@ -1150,9 +1449,53 @@ try {
     font: 500 12px/1.2 var(--font-mono);
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.14s, transform 0.14s;
+    transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* ── Pointer-Fine Hover Gating ───────────────────────────────────── */
+  @media (hover: hover) and (pointer: fine) {
+    .top-btn:hover {
+      background: var(--elevated);
+      border-color: var(--border-strong);
+      color: var(--ink);
+    }
+    .triage-item:hover { background: var(--row-hover); }
+    .seg-pill:hover { color: var(--ink); }
+    .seg-pill:hover .ico { color: var(--ink-2); }
+    .search-clear:hover { background: var(--pill-bg); color: var(--ink); }
+    .select-trigger:hover { border-color: var(--border-strong); background: var(--elevated); }
+    .group-toggle:hover .group-name { color: var(--ink); }
+    .fold-trigger:hover { color: var(--ink-2); }
+    .obj-row:hover { background: var(--row-hover); }
+    .obj-row[aria-selected="true"]:hover { background: var(--row-selected); }
+    .sub-toggle-btn:hover { border-color: var(--border-strong); color: var(--ink); }
+    .insp-close:hover { background: var(--row-hover); color: var(--ink); }
+    .action-pill:hover { background: var(--elevated); border-color: var(--border-strong); }
+    .text-btn:hover { text-decoration: underline; }
+  }
+
+  /* ── Reduced Motion ──────────────────────────────────────────────── */
+  @media (prefers-reduced-motion: reduce) {
+    .seg-indicator[data-ready="true"] { transition: opacity 120ms ease; }
+    .popover-menu,
+    .popover-menu[data-open="true"] {
+      transform: none;
+      transition: opacity 120ms ease, visibility 0ms;
+    }
+    .top-btn:active,
+    .seg-pill:active,
+    .select-trigger:active,
+    .action-pill:active,
+    .triage-item:active,
+    .insp-close:active,
+    .sub-toggle-btn:active { transform: none; }
+    .group-chev,
+    .select-trigger .chev,
+    .seg-more-btn .chev,
+    .morph-face,
+    .toast { transition: opacity 120ms ease; transform: none; }
+  }
 
   @media (max-width: 960px) {
     .workspace,
@@ -1161,7 +1504,9 @@ try {
     }
     .inspector {
       position: static;
+      height: auto;
       max-height: none;
+      min-height: 0;
     }
   }
 
@@ -1176,16 +1521,169 @@ try {
 </style>
 </head>
 <body>
+<!-- Offline Lucide-standard 24x24 icon sprite (stroke-width 1.75) -->
+<svg aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">
+  <defs>
+    <symbol id="ico-network" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="16" y="16" width="6" height="6" rx="1"/>
+      <rect x="2" y="16" width="6" height="6" rx="1"/>
+      <rect x="9" y="2" width="6" height="6" rx="1"/>
+      <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/>
+      <path d="M12 12V8"/>
+    </symbol>
+    <symbol id="ico-panel-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <rect width="18" height="18" x="3" y="3" rx="2"/>
+      <path d="M15 3v18"/>
+    </symbol>
+    <symbol id="ico-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="14" y="4" width="4" height="16" rx="1"/>
+      <rect x="6" y="4" width="4" height="16" rx="1"/>
+    </symbol>
+    <symbol id="ico-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="6 3 20 12 6 21 6 3"/>
+    </symbol>
+    <symbol id="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="4"/>
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+    </symbol>
+    <symbol id="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+    </symbol>
+    <symbol id="ico-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11" cy="11" r="8"/>
+      <path d="m21 21-4.3-4.3"/>
+    </symbol>
+    <symbol id="ico-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M18 6 6 18M6 6l12 12"/>
+    </symbol>
+    <symbol id="ico-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m6 9 6 6 6-6"/>
+    </symbol>
+    <symbol id="ico-chevron-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m9 18 6-6-6-6"/>
+    </symbol>
+    <symbol id="ico-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M20 6 9 17l-5-5"/>
+    </symbol>
+    <symbol id="ico-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+    </symbol>
+    <symbol id="ico-alert-triangle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/>
+      <path d="M12 9v4"/>
+      <path d="M12 17h.01"/>
+    </symbol>
+    <symbol id="ico-alert-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="10"/>
+      <line x1="12" x2="12" y1="8" y2="12"/>
+      <line x1="12" x2="12.01" y1="16" y2="16"/>
+    </symbol>
+    <symbol id="ico-sparkles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
+    </symbol>
+    <symbol id="ico-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>
+    </symbol>
+    <symbol id="ico-radio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/>
+      <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/>
+      <circle cx="12" cy="12" r="2"/>
+      <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/>
+      <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>
+    </symbol>
+    <symbol id="ico-arrow-up-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M7 7h10v10"/>
+      <path d="M7 17 17 7"/>
+    </symbol>
+    <symbol id="ico-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="4 17 10 11 4 5"/>
+      <line x1="12" x2="20" y1="19" y2="19"/>
+    </symbol>
+    <symbol id="ico-server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>
+      <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>
+      <line x1="6" x2="6.01" y1="6" y2="6"/>
+      <line x1="6" x2="6.01" y1="18" y2="18"/>
+    </symbol>
+    <symbol id="ico-shield-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>
+      <path d="M12 8v4"/>
+      <path d="M12 16h.01"/>
+    </symbol>
+    <symbol id="ico-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="21" x2="14" y1="4" y2="4"/>
+      <line x1="10" x2="3" y1="4" y2="4"/>
+      <line x1="21" x2="12" y1="12" y2="12"/>
+      <line x1="8" x2="3" y1="12" y2="12"/>
+      <line x1="21" x2="16" y1="20" y2="20"/>
+      <line x1="12" x2="3" y1="20" y2="20"/>
+      <line x1="14" x2="14" y1="2" y2="6"/>
+      <line x1="8" x2="8" y1="10" y2="14"/>
+      <line x1="16" x2="16" y1="18" y2="22"/>
+    </symbol>
+    <symbol id="ico-git-branch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="6" x2="6" y1="3" y2="15"/>
+      <circle cx="18" cy="6" r="3"/>
+      <circle cx="6" cy="18" r="3"/>
+      <path d="M18 9a9 9 0 0 1-9 9"/>
+    </symbol>
+    <symbol id="ico-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/>
+      <path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/>
+      <path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>
+    </symbol>
+    <symbol id="ico-arrow-up-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m21 16-4 4-4-4"/>
+      <path d="M17 20V4"/>
+      <path d="m3 8 4-4 4 4"/>
+      <path d="M7 4v16"/>
+    </symbol>
+    <symbol id="ico-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="10"/>
+      <polyline points="12 6 12 12 16 14"/>
+    </symbol>
+    <symbol id="ico-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <rect width="16" height="16" x="4" y="4" rx="2"/>
+      <rect width="6" height="6" x="9" y="9" rx="1"/>
+      <path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>
+    </symbol>
+    <symbol id="ico-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>
+      <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+    </symbol>
+    <symbol id="ico-database" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="12" cy="5" rx="9" ry="3"/>
+      <path d="M3 5V19A9 3 0 0 0 21 19V5"/>
+      <path d="M3 12A9 3 0 0 0 21 12"/>
+    </symbol>
+    <symbol id="ico-box" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+      <path d="m3.3 7 8.7 5 8.7-5"/>
+      <path d="M12 22V12"/>
+    </symbol>
+    <symbol id="ico-zap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
+    </symbol>
+    <symbol id="ico-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="10"/>
+      <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>
+      <path d="M2 12h20"/>
+    </symbol>
+    <symbol id="ico-hash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="4" x2="20" y1="9" y2="9"/>
+      <line x1="4" x2="20" y1="15" y2="15"/>
+      <line x1="10" x2="8" y1="3" y2="21"/>
+      <line x1="16" x2="14" y1="3" y2="21"/>
+    </symbol>
+  </defs>
+</svg>
+
 <header class="topbar">
   <div class="topbar-inner">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="6" cy="6" r="2.5"/>
-          <circle cx="18" cy="6" r="2.5"/>
-          <circle cx="12" cy="18" r="2.5"/>
-          <path d="M8 7.5L11 15.8M16 7.5L13 15.8"/>
-        </svg>
+        <svg class="ico" width="14" height="14"><use href="#ico-network"/></svg>
       </span>
       <h1>whose</h1>
       <span id="live-dot" class="live-dot" data-state="live" title="Live kernel socket telemetry"></span>
@@ -1194,30 +1692,20 @@ try {
     <div id="top-meta" class="top-meta" data-state="live">connecting…</div>
 
     <button type="button" id="insp-toggle" class="top-btn" aria-pressed="false" title="Toggle right inspector card (i)">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="16" rx="2.5"/>
-        <path d="M15 4v16"/>
-      </svg>
+      <svg class="ico" width="14" height="14" aria-hidden="true"><use href="#ico-panel-right"/></svg>
       <span>Inspect</span>
     </button>
 
     <button type="button" id="pause-btn" class="top-btn icon-btn" aria-pressed="false" aria-label="Pause polling" title="Pause live updates">
-      <svg id="pause-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-        <path d="M9 6v12M15 6v12"/>
-      </svg>
+      <svg class="ico" width="14" height="14" aria-hidden="true"><use id="pause-use" href="#ico-pause"/></svg>
     </button>
 
     <button type="button" id="theme-toggle" class="top-btn icon-btn theme-toggle" aria-label="Toggle color scheme" title="Toggle light / dark theme">
       <span class="icon-sun" aria-hidden="true">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-          <circle cx="12" cy="12" r="4"/>
-          <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>
-        </svg>
+        <svg class="ico" width="14" height="14"><use href="#ico-sun"/></svg>
       </span>
       <span class="icon-moon" aria-hidden="true">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M20 14.5A8 8 0 0 1 9.5 4a8.2 8.2 0 1 0 10.5 10.5Z"/>
-        </svg>
+        <svg class="ico" width="14" height="14"><use href="#ico-moon"/></svg>
       </span>
     </button>
   </div>
@@ -1239,118 +1727,165 @@ try {
         <div id="triage-list" class="triage-list"></div>
       </section>
 
-      <div id="seg-bar" class="seg-bar" role="tablist" aria-label="Filter views"></div>
+      <div class="seg-shell">
+        <div id="seg-bar" class="seg-bar" role="tablist" aria-label="Filter views">
+          <div id="seg-indicator" class="seg-indicator" aria-hidden="true"></div>
+          <div id="seg-more-wrap" class="seg-more-wrap" hidden>
+            <button type="button" id="seg-more-btn" class="seg-pill seg-more-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="More views">
+              <svg class="ico" width="13" height="13" aria-hidden="true"><use id="seg-more-ico" href="#ico-sliders"/></svg>
+              <span id="seg-more-label">More</span>
+              <span id="seg-more-badge" class="seg-badge" hidden></span>
+              <svg class="ico chev" width="12" height="12" aria-hidden="true"><use href="#ico-chevron-down"/></svg>
+            </button>
+            <div id="seg-more-menu" class="popover-menu" role="listbox" aria-label="More views" data-open="false"></div>
+          </div>
+        </div>
+      </div>
 
       <div class="controls-row">
         <div id="search-wrap" class="search-wrap">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7"/>
-            <path d="M20 20l-4.2-4.2"/>
-          </svg>
+          <svg class="ico search-ico" width="14" height="14" aria-hidden="true"><use href="#ico-search"/></svg>
           <input id="q" class="search-input" type="search" placeholder="Filter by worktree, port, agent, process…" autocomplete="off" aria-label="Filter sockets">
           <kbd class="search-kbd" aria-hidden="true">/</kbd>
-          <button type="button" id="search-clear" class="search-clear" aria-label="Clear search">&times;</button>
+          <button type="button" id="search-clear" class="search-clear" aria-label="Clear search">
+            <svg class="ico" width="13" height="13" aria-hidden="true"><use href="#ico-x"/></svg>
+          </button>
         </div>
 
-        <select id="group-mode" class="sort-select" aria-label="Grouping and sort order">
-          <option value="worktree">Worktree</option>
-          <option value="port">Sort: Port</option>
-          <option value="idle">Sort: Idle</option>
-          <option value="rss">Sort: Memory</option>
-        </select>
+        <div id="sort-wrap" class="popover-wrap">
+          <button type="button" id="sort-trigger" class="select-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Grouping and sort order">
+            <span class="select-trigger-main">
+              <svg class="ico" width="13" height="13" aria-hidden="true"><use id="sort-trigger-ico" href="#ico-layers"/></svg>
+              <span id="sort-trigger-label">Worktree</span>
+            </span>
+            <svg class="ico chev" width="13" height="13" aria-hidden="true"><use href="#ico-chevron-down"/></svg>
+          </button>
+          <div id="sort-menu" class="popover-menu" role="listbox" aria-label="Grouping and sort order" data-open="false"></div>
+        </div>
       </div>
 
       <section id="main-list-card" class="card list-card" aria-label="Active items">
         <div id="outbound-toolbar" class="sub-toolbar" hidden>
           <span id="outbound-count" class="mono">0 flows</span>
-          <label class="check-inline">
-            <input type="checkbox" id="show-timewait">
-            Show TIME_WAIT
-          </label>
+          <button type="button" id="timewait-btn" class="sub-toggle-btn" aria-pressed="false">
+            <svg class="ico" width="12" height="12" aria-hidden="true"><use href="#ico-clock"/></svg>
+            <span>Show TIME_WAIT</span>
+          </button>
         </div>
         <div id="list-root"></div>
       </section>
     </div>
 
-    <aside id="inspector" class="card inspector" aria-label="Port inspector" hidden>
-      <div class="insp-head">
-        <span id="i-badge" class="rt-badge rt-service"></span>
-        <div class="insp-head-text">
-          <div class="insp-title-row">
-            <h2 id="i-title" class="insp-title">Inspector</h2>
-            <span id="i-port" class="port-chip" hidden></span>
+    <div id="inspector-wrap" class="inspector-wrap" hidden>
+      <aside id="inspector" class="card inspector" aria-label="Inspector">
+        <div class="insp-head">
+          <span id="i-badge" class="rt-badge rt-service"></span>
+          <div class="insp-head-text">
+            <div class="insp-title-row">
+              <h2 id="i-title" class="insp-title">Inspector</h2>
+              <span id="i-port" class="port-chip" hidden></span>
+            </div>
+            <div id="i-sub" class="insp-sub"></div>
           </div>
-          <div id="i-sub" class="insp-sub"></div>
+          <button type="button" id="insp-close" class="insp-close" aria-label="Collapse inspector">
+            <svg class="ico" width="15" height="15" aria-hidden="true"><use href="#ico-x"/></svg>
+          </button>
         </div>
-        <button type="button" id="insp-close" class="insp-close" aria-label="Collapse inspector">&times;</button>
-      </div>
 
-      <div id="i-empty" class="insp-empty" hidden>Select any listener to inspect live traffic, command, ancestry, and outbound flows.</div>
+        <div id="i-empty" class="insp-empty" hidden>
+          <span class="insp-empty-ico" aria-hidden="true">
+            <svg class="ico" width="16" height="16"><use href="#ico-panel-right"/></svg>
+          </span>
+          <span id="i-empty-text">Select any item to inspect live telemetry, command, and ownership.</span>
+        </div>
 
-      <div id="i-body" class="insp-body">
-        <div id="i-actions" class="insp-actions"></div>
-        <div id="i-warn" class="insp-warn" hidden></div>
+        <div id="i-body" class="insp-body">
+          <div id="i-actions" class="insp-actions"></div>
+          <div id="i-warn" class="insp-warn" hidden></div>
 
-        <div class="chart-well">
-          <div class="chart-meta">
-            <span class="chart-rates">
-              <span id="c-rx" class="rate-rx">RX 0 B/s</span>
-              <span id="c-tx" class="rate-tx">TX 0 B/s</span>
-            </span>
-            <span id="c-peak" class="chart-peak">60s</span>
+          <div id="i-chart-well" class="chart-well">
+            <div class="chart-meta">
+              <span class="chart-rates">
+                <span id="c-rx" class="rate-rx">RX 0 B/s</span>
+                <span id="c-tx" class="rate-tx">TX 0 B/s</span>
+              </span>
+              <span id="c-peak" class="chart-peak">60s</span>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="liveline-canvas" aria-label="60-second RX and TX throughput graph"></canvas>
+            </div>
           </div>
-          <div class="chart-canvas-wrap">
-            <canvas id="liveline-canvas" aria-label="60-second RX and TX throughput graph"></canvas>
+
+          <div id="i-kpis" class="kpi-strip"></div>
+
+          <div id="i-endpoint-sec" class="insp-sec" hidden>
+            <div class="insp-sec-head"><span id="i-endpoint-title">Endpoints</span></div>
+            <div id="i-endpoint" class="code-well"></div>
+          </div>
+
+          <div id="i-cmd-sec" class="insp-sec" hidden>
+            <div class="insp-sec-head">
+              <span>Command</span>
+              <button type="button" id="i-copy-cmd" class="text-btn morph-btn" data-copied="false">
+                <span class="morph-stack">
+                  <span class="morph-face morph-idle"><svg class="ico" width="12" height="12" aria-hidden="true"><use href="#ico-copy"/></svg><span>Copy</span></span>
+                  <span class="morph-face morph-done" aria-hidden="true"><svg class="ico" width="12" height="12"><use href="#ico-check"/></svg><span>Copied</span></span>
+                </span>
+              </button>
+            </div>
+            <div id="i-cmd" class="code-well"></div>
+          </div>
+
+          <div id="i-cwd-sec" class="insp-sec" hidden>
+            <div class="insp-sec-head"><span>Working directory</span></div>
+            <div id="i-cwd" class="code-well"></div>
+          </div>
+
+          <div id="i-chain-sec" class="insp-sec" hidden>
+            <div class="insp-sec-head"><span>Ancestry</span></div>
+            <div id="i-chain" class="chain-line"></div>
+          </div>
+
+          <div id="i-sup-sec" class="insp-sec" hidden>
+            <div class="insp-sec-head"><span>Supervisor</span></div>
+            <div id="i-sup" class="code-well"></div>
+          </div>
+
+          <div id="i-env-sec" class="insp-sec" hidden>
+            <div class="insp-sec-head"><span>Environment</span></div>
+            <div id="i-env" class="code-well"></div>
+          </div>
+
+          <div id="i-out-sec" class="insp-sec" hidden>
+            <div class="insp-sec-head">
+              <span id="i-out-title">Outbound</span>
+              <button type="button" id="i-out-more" class="text-btn" hidden></button>
+            </div>
+            <div id="i-out-list" class="mini-flows"></div>
           </div>
         </div>
-
-        <div id="i-kpis" class="kpi-strip"></div>
-
-        <div id="i-cmd-sec" class="insp-sec" hidden>
-          <div class="insp-sec-head">
-            <span>Command</span>
-            <button type="button" id="i-copy-cmd" class="text-btn">Copy</button>
-          </div>
-          <div id="i-cmd" class="code-well"></div>
-        </div>
-
-        <div id="i-cwd-sec" class="insp-sec" hidden>
-          <div class="insp-sec-head"><span>Working directory</span></div>
-          <div id="i-cwd" class="code-well"></div>
-        </div>
-
-        <div id="i-chain-sec" class="insp-sec" hidden>
-          <div class="insp-sec-head"><span>Ancestry</span></div>
-          <div id="i-chain" class="chain-line"></div>
-        </div>
-
-        <div id="i-sup-sec" class="insp-sec" hidden>
-          <div class="insp-sec-head"><span>Supervisor</span></div>
-          <div id="i-sup" class="code-well"></div>
-        </div>
-
-        <div id="i-env-sec" class="insp-sec" hidden>
-          <div class="insp-sec-head"><span>Environment</span></div>
-          <div id="i-env" class="code-well"></div>
-        </div>
-
-        <div id="i-out-sec" class="insp-sec" hidden>
-          <div class="insp-sec-head">
-            <span id="i-out-title">Outbound</span>
-            <button type="button" id="i-out-more" class="text-btn" hidden></button>
-          </div>
-          <div id="i-out-list" class="mini-flows"></div>
-        </div>
-      </div>
-    </aside>
+      </aside>
+    </div>
   </div>
 </main>
 
 <nav class="mobile-dock" aria-label="Primary sections">
-  <button type="button" class="dock-btn" data-dock="running" aria-current="page">Ports</button>
-  <button type="button" class="dock-btn" data-dock="outbound">Outbound</button>
-  <button type="button" class="dock-btn" data-dock="sessions">Sessions</button>
-  <button type="button" class="dock-btn" data-dock="sweep">Sweep</button>
+  <button type="button" class="dock-btn" data-dock="running" aria-current="page">
+    <svg class="ico" width="14" height="14" aria-hidden="true"><use href="#ico-radio"/></svg>
+    <span>Ports</span>
+  </button>
+  <button type="button" class="dock-btn" data-dock="outbound">
+    <svg class="ico" width="14" height="14" aria-hidden="true"><use href="#ico-arrow-up-right"/></svg>
+    <span>Outbound</span>
+  </button>
+  <button type="button" class="dock-btn" data-dock="sessions">
+    <svg class="ico" width="14" height="14" aria-hidden="true"><use href="#ico-terminal"/></svg>
+    <span>Sessions</span>
+  </button>
+  <button type="button" class="dock-btn" data-dock="sweep">
+    <svg class="ico" width="14" height="14" aria-hidden="true"><use href="#ico-sparkles"/></svg>
+    <span>Sweep</span>
+  </button>
 </nav>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -1359,16 +1894,17 @@ try {
 (() => {
   "use strict";
 
-  const POLL_MS = 2000;
+  const POLL_MS = 1000;
   const WINDOW_SEC = 60;
-  const HISTORY_MAX = 40;
+  const HISTORY_MAX = 75;
+  const PRIMARY_TAB_LIMIT = 5;
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const reduceMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-  // DOM refs
   const metaScheme = document.querySelector('meta[name="color-scheme"]');
   const themeBtn = document.getElementById("theme-toggle");
   const pauseBtn = document.getElementById("pause-btn");
-  const pauseIco = document.getElementById("pause-ico");
+  const pauseUse = document.getElementById("pause-use");
   const inspToggle = document.getElementById("insp-toggle");
   const liveDot = document.getElementById("live-dot");
   const topMeta = document.getElementById("top-meta");
@@ -1381,15 +1917,29 @@ try {
   const triageCount = document.getElementById("triage-count");
   const triageList = document.getElementById("triage-list");
   const segBar = document.getElementById("seg-bar");
+  const segIndicator = document.getElementById("seg-indicator");
+  const segMoreWrap = document.getElementById("seg-more-wrap");
+  const segMoreBtn = document.getElementById("seg-more-btn");
+  const segMoreIco = document.getElementById("seg-more-ico");
+  const segMoreLabel = document.getElementById("seg-more-label");
+  const segMoreBadge = document.getElementById("seg-more-badge");
+  const segMoreMenu = document.getElementById("seg-more-menu");
+
   const searchWrap = document.getElementById("search-wrap");
   const queryInput = document.getElementById("q");
   const searchClear = document.getElementById("search-clear");
-  const groupModeEl = document.getElementById("group-mode");
+  const sortWrap = document.getElementById("sort-wrap");
+  const sortTrigger = document.getElementById("sort-trigger");
+  const sortTriggerIco = document.getElementById("sort-trigger-ico");
+  const sortTriggerLabel = document.getElementById("sort-trigger-label");
+  const sortMenu = document.getElementById("sort-menu");
+
   const outboundToolbar = document.getElementById("outbound-toolbar");
   const outboundCount = document.getElementById("outbound-count");
-  const showTimewait = document.getElementById("show-timewait");
+  const timewaitBtn = document.getElementById("timewait-btn");
   const listRoot = document.getElementById("list-root");
 
+  const inspectorWrap = document.getElementById("inspector-wrap");
   const inspector = document.getElementById("inspector");
   const inspClose = document.getElementById("insp-close");
   const iBadge = document.getElementById("i-badge");
@@ -1397,10 +1947,15 @@ try {
   const iPort = document.getElementById("i-port");
   const iSub = document.getElementById("i-sub");
   const iEmpty = document.getElementById("i-empty");
+  const iEmptyText = document.getElementById("i-empty-text");
   const iBody = document.getElementById("i-body");
   const iActions = document.getElementById("i-actions");
   const iWarn = document.getElementById("i-warn");
+  const iChartWell = document.getElementById("i-chart-well");
   const iKpis = document.getElementById("i-kpis");
+  const iEndpointSec = document.getElementById("i-endpoint-sec");
+  const iEndpointTitle = document.getElementById("i-endpoint-title");
+  const iEndpoint = document.getElementById("i-endpoint");
   const iCmdSec = document.getElementById("i-cmd-sec");
   const iCmd = document.getElementById("i-cmd");
   const iCopyCmd = document.getElementById("i-copy-cmd");
@@ -1423,14 +1978,28 @@ try {
   const dockBtns = [...document.querySelectorAll(".dock-btn")];
   const toastEl = document.getElementById("toast");
 
-  // State
   let latest = null;
   let lastOkAt = 0;
   let lastError = null;
   let paused = false;
   let inFlight = false;
-  let activeTab = "running"; // running | exposed | outbound | sessions | sweep | system | agent:<Name>
-  let selectedKey = null;
+  let activeTab = "running";
+  let showTimewait = false;
+
+  const sortByMode = {
+    listener: "worktree",
+    outbound: "state",
+    sweep: "idle",
+    session: "recent"
+  };
+
+  const selectedByMode = {
+    listener: null,
+    outbound: null,
+    sweep: null,
+    session: null
+  };
+
   let inspectorOpen = window.innerWidth >= 1060;
   let inspectorDismissed = false;
   let collapsedGroups = new Set();
@@ -1439,65 +2008,41 @@ try {
   let autoExpandedSystem = false;
   let expandedOutKey = null;
   let toastTimer = null;
+  let indicatorReady = false;
+  let activeChartKey = null;
+  let activeCmdToCopy = "";
 
-  let recordsByKey = new Map();
+  let listenersByKey = new Map();
+  let outboundByKey = new Map();
+  let sweepByKey = new Map();
+  let sessionsByKey = new Map();
   let visibleKeys = [];
   const historyMap = new Map();
+  const rowCache = new Map();
+  const pillMap = new Map();
 
-  // ── Custom Hand-Crafted Inline SVG Icons ──────────────────────────
-  const SVG_BRANCH = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 10.5c0 4-3 5.5-12 5.5"/></svg>';
-  const SVG_CHEV = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
-  const SVG_SPARKLE = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 6.2L20.5 11.5l-6.3 2.3L12 20l-2.2-6.2-6.3-2.3 6.3-2.3Z"/></svg>';
-  const SVG_WARN = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.8L2.2 18a2 2 0 0 0 1.7 3h16.2a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4.5M12 17h.01"/></svg>';
-  const SVG_PULSE = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12 2.5-6H21"/></svg>';
-  const SVG_ALERT = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg>';
-  const SVG_OPEN = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>';
-  const SVG_TERM = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-5-6-5M12 19h8"/></svg>';
+  function ico(name, size = 14, cls = "") {
+    const clsAttr = cls ? `ico ${cls}` : "ico";
+    return `<svg class="${clsAttr}" width="${size}" height="${size}" aria-hidden="true"><use href="#ico-${name}"/></svg>`;
+  }
 
   function runtimeBadgeSpec(runtime, isOther) {
-    if (isOther) {
-      return {
-        cls: "rt-other",
-        html: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
-      };
-    }
+    if (isOther) return { cls: "rt-other", html: ico("lock", 14) };
     switch (runtime) {
       case "node": return { cls: "rt-node", html: "JS" };
-      case "next": return {
-        cls: "rt-next",
-        html: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18V6l12 12V6"/></svg>'
-      };
-      case "vite": return {
-        cls: "rt-vite",
-        html: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8Z"/></svg>'
-      };
+      case "next": return { cls: "rt-next", html: "NX" };
+      case "vite": return { cls: "rt-vite", html: ico("zap", 14) };
       case "rust": return { cls: "rt-rust", html: "RS" };
       case "python": return { cls: "rt-python", html: "PY" };
       case "go": return { cls: "rt-go", html: "GO" };
-      case "db": return {
-        cls: "rt-db",
-        html: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>'
-      };
-      case "container": return {
-        cls: "rt-container",
-        html: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>'
-      };
-      case "agent": return {
-        cls: "rt-agent",
-        html: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4Z"/></svg>'
-      };
-      case "browser": return {
-        cls: "rt-browser",
-        html: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4a12 12 0 0 1 0 16M12 4a12 12 0 0 0 0 16"/></svg>'
-      };
-      default: return {
-        cls: "rt-service",
-        html: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17l5-5-5-5M12 17h7"/></svg>'
-      };
+      case "db": return { cls: "rt-db", html: ico("database", 14) };
+      case "container": return { cls: "rt-container", html: ico("box", 14) };
+      case "agent": return { cls: "rt-agent", html: ico("sparkles", 14) };
+      case "browser": return { cls: "rt-browser", html: ico("globe", 14) };
+      default: return { cls: "rt-service", html: ico("terminal", 14) };
     }
   }
 
-  // ── Utilities ─────────────────────────────────────────────────────
   function esc(v) {
     return String(v ?? "").replace(/[&<>"']/g, (ch) => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -1550,6 +2095,13 @@ try {
     return idx > 0 ? addr.slice(0, idx) : (listen.exposure || addr);
   }
 
+  function currentMode() {
+    if (activeTab === "outbound") return "outbound";
+    if (activeTab === "sweep") return "sweep";
+    if (activeTab === "sessions") return "session";
+    return "listener";
+  }
+
   function showToast(msg) {
     toastEl.textContent = msg;
     toastEl.classList.add("show");
@@ -1557,7 +2109,7 @@ try {
     toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1600);
   }
 
-  async function copyText(text) {
+  async function copyText(text, morphBtn = null) {
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
@@ -1571,13 +2123,121 @@ try {
         document.execCommand("copy");
         ta.remove();
       }
+      if (morphBtn) {
+        morphBtn.dataset.copied = "true";
+        clearTimeout(morphBtn._copyTimer);
+        morphBtn._copyTimer = setTimeout(() => { morphBtn.dataset.copied = "false"; }, 1400);
+      }
       showToast(`Copied: ${text}`);
     } catch (_) {
       showToast("Copy failed");
     }
   }
 
-  // ── Theme Toggle (Modern Web Guidance 2-state pattern) ────────────
+  function createMorphButton(label, iconName, onClick, extraCls = "action-pill") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `${extraCls} morph-btn`;
+    btn.dataset.copied = "false";
+    btn.innerHTML =
+      `<span class="morph-stack">` +
+        `<span class="morph-face morph-idle">${ico(iconName, 13)}<span>${esc(label)}</span></span>` +
+        `<span class="morph-face morph-done" aria-hidden="true">${ico("check", 13)}<span>Copied</span></span>` +
+      `</span>`;
+    btn.addEventListener("click", () => onClick(btn));
+    return btn;
+  }
+
+  // ── Headless Popover Primitive (ui-sdk pattern) ───────────────────
+  function createPopover(wrapEl, triggerEl, menuEl) {
+    let open = false;
+    let hiIdx = -1;
+
+    function items() {
+      return [...menuEl.querySelectorAll(".popover-item")];
+    }
+
+    function setHighlight(idx) {
+      const list = items();
+      if (list.length === 0) { hiIdx = -1; return; }
+      hiIdx = ((idx % list.length) + list.length) % list.length;
+      list.forEach((el, i) => {
+        el.dataset.highlighted = i === hiIdx ? "true" : "false";
+      });
+    }
+
+    function setOpen(next, focusTriggerOnClose = false) {
+      if (open === next) return;
+      open = next;
+      triggerEl.setAttribute("aria-expanded", open ? "true" : "false");
+      menuEl.dataset.open = open ? "true" : "false";
+      if (open) {
+        const list = items();
+        const selIdx = list.findIndex((el) => el.getAttribute("aria-selected") === "true");
+        setHighlight(selIdx >= 0 ? selIdx : 0);
+      } else {
+        hiIdx = -1;
+        items().forEach((el) => { el.dataset.highlighted = "false"; });
+        if (focusTriggerOnClose) triggerEl.focus();
+      }
+    }
+
+    triggerEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setOpen(!open);
+    });
+
+    triggerEl.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!open) {
+          setOpen(true);
+        } else {
+          setHighlight(hiIdx + (e.key === "ArrowDown" ? 1 : -1));
+        }
+      } else if (e.key === "Enter" || e.key === " ") {
+        if (open && hiIdx >= 0) {
+          e.preventDefault();
+          const list = items();
+          if (list[hiIdx]) list[hiIdx].click();
+        }
+      } else if (e.key === "Escape" && open) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false, true);
+      }
+    });
+
+    menuEl.addEventListener("pointermove", (e) => {
+      const item = e.target.closest(".popover-item");
+      if (!item) return;
+      const list = items();
+      const idx = list.indexOf(item);
+      if (idx !== -1 && idx !== hiIdx) setHighlight(idx);
+    });
+
+    document.addEventListener("pointerdown", (e) => {
+      if (open && !wrapEl.contains(e.target)) setOpen(false);
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (open && e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false, true);
+      }
+    });
+
+    return {
+      isOpen: () => open,
+      close: (refocus = false) => setOpen(false, refocus)
+    };
+  }
+
+  const sortPopover = createPopover(sortWrap, sortTrigger, sortMenu);
+  const morePopover = createPopover(segMoreWrap, segMoreBtn, segMoreMenu);
+
+  // ── Theme Toggle (2-state light-dark() pattern) ───────────────────
   function currentRenderedScheme() {
     const c = metaScheme.content;
     if (c === "light" || c === "dark") return c;
@@ -1606,7 +2266,7 @@ try {
     if (e.key === "whose-color-scheme") applyThemeFromStorage();
   });
 
-  // ── Data Extraction & Throughput History ──────────────────────────
+  // ── Data Extraction & History ─────────────────────────────────────
   function classifyGroup(project) {
     if (project.repo || project.worktree) return "worktree";
     if (project.label && project.label.startsWith("unknown ")) return "other";
@@ -1629,7 +2289,6 @@ try {
           const key = `${proc.pid}:${listen.uid}:${listen.protocol}:${listen.local}`;
           if (listenerMap.has(key)) continue;
           const exposed = listen.exposure !== "loopback";
-          const wildcard = listen.exposure === "wildcard" || listen.exposure === "dual-stack";
           if (launcher) {
             launcherCounts.set(launcher, (launcherCounts.get(launcher) || 0) + 1);
           }
@@ -1643,14 +2302,13 @@ try {
             launcher,
             listen,
             exposed,
-            wildcard,
             searchBlob: `${project.label} ${project.repo || ""} ${project.branch || ""} ${project.worktree || ""} ${title} ${proc.comm || ""} ${proc.cmdline || ""} ${launcher || ""} ${proc.pid} :${listen.port} ${listen.local} ${listen.exposure}`.toLowerCase()
           });
         }
 
         for (const flow of proc.outbound || []) {
           outbound.push({
-            key: `${proc.pid}:${flow.inode}:${flow.local}:${flow.remote}`,
+            key: `out:${proc.pid}:${flow.inode}:${flow.local}:${flow.remote}`,
             project,
             proc,
             title,
@@ -1663,13 +2321,23 @@ try {
       }
     }
 
+    const sweep = (data.sweep || []).map((c, idx) => ({
+      key: `sweep:${c.pid || 0}:${c.port}:${idx}`,
+      ...c
+    }));
+
+    const sessions = (data.sessions || []).map((s) => ({
+      key: `session:${s.id}`,
+      ...s
+    }));
+
     return {
       listeners: [...listenerMap.values()],
       outbound,
       launcherCounts,
       triage: data.triage || [],
-      sweep: data.sweep || [],
-      sessions: data.sessions || []
+      sweep,
+      sessions
     };
   }
 
@@ -1706,7 +2374,6 @@ try {
     return last.rx + last.tx;
   }
 
-  // ── Keyed DOM Patching Helpers ────────────────────────────────────
   function moveNode(parent, node, refNode) {
     if (node === refNode) return;
     if (typeof parent.moveBefore === "function" && node.parentNode === parent) {
@@ -1747,86 +2414,206 @@ try {
       btn.type = "button";
       btn.className = "triage-item";
       const sev = item.severity === "bad" ? "bad" : (item.severity === "info" ? "info" : "warn");
-      const icoSvg = item.kind === "sweep" ? SVG_SPARKLE
-        : item.kind === "close_wait" ? SVG_ALERT
-        : item.kind === "session" ? SVG_PULSE
-        : SVG_WARN;
+      const icoName = item.kind === "sweep" ? "sparkles"
+        : item.kind === "close_wait" ? "alert-circle"
+        : item.kind === "session" ? "activity"
+        : "alert-triangle";
       const ctaLabel = item.action === "sweep" ? "Sweep"
         : item.action === "outbound" ? "View"
         : item.action === "sessions" ? "Open"
         : "Inspect";
 
       btn.innerHTML =
-        `<span class="triage-ico ${sev}">${icoSvg}</span>` +
+        `<span class="triage-ico ${sev}">${ico(icoName, 15)}</span>` +
         `<span class="triage-text"><span class="triage-title">${esc(item.title)}</span><span class="triage-detail">${esc(item.detail)}</span></span>` +
-        `<span class="triage-cta ${sev}">${esc(ctaLabel)} &rsaquo;</span>`;
+        `<span class="triage-cta ${sev}"><span>${esc(ctaLabel)}</span>${ico("chevron-right", 13)}</span>`;
 
       btn.addEventListener("click", () => {
         if (item.action === "exposed" && item.ports && item.ports.length > 0) {
-          setActiveTab("exposed");
+          setActiveTab("exposed", true);
           const match = listeners.find((r) => r.listen.port === item.ports[0]);
-          if (match) selectListener(match.key, true);
+          if (match) selectCurrentItem(match.key, true, true);
         } else {
-          setActiveTab(item.action || "running");
+          setActiveTab(item.action || "running", true);
         }
       });
       triageList.appendChild(btn);
     }
   }
 
-  // ── Dynamic Segmented Pill Bar ────────────────────────────────────
+  // ── Segmented Pill Bar (5-slot budget + Overflow Popover + Clip-Path Glide) ──
+  function updateSegIndicator(snap = false) {
+    const activeEl = segBar.querySelector('[role="tab"][aria-selected="true"]')
+      || (segMoreBtn.getAttribute("aria-selected") === "true" ? segMoreBtn : null);
+    if (!activeEl) {
+      segIndicator.style.opacity = "0";
+      return;
+    }
+    const barRect = segBar.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    const pad = 4;
+    const innerW = Math.max(1, barRect.width - pad * 2);
+    const left = Math.max(0, Math.round(elRect.left - barRect.left - pad));
+    const right = Math.max(0, Math.round(innerW - (elRect.right - barRect.left - pad)));
+
+    if (snap || !indicatorReady) {
+      segIndicator.dataset.snap = "true";
+      segIndicator.dataset.ready = "false";
+      segIndicator.style.clipPath = `inset(0px ${right}px 0px ${left}px round 7px)`;
+      if (!indicatorReady) {
+        requestAnimationFrame(() => {
+          indicatorReady = true;
+          segIndicator.dataset.snap = "false";
+          segIndicator.dataset.ready = "true";
+        });
+      } else {
+        requestAnimationFrame(() => {
+          segIndicator.dataset.snap = "false";
+          segIndicator.dataset.ready = "true";
+        });
+      }
+      return;
+    }
+
+    segIndicator.dataset.snap = "false";
+    segIndicator.dataset.ready = "true";
+    segIndicator.style.clipPath = `inset(0px ${right}px 0px ${left}px round 7px)`;
+  }
+
+  new ResizeObserver(() => updateSegIndicator(true)).observe(segBar);
+
   function renderSegBar(extracted) {
     const wtCount = extracted.listeners.filter((r) => r.kind === "worktree").length;
     const exposedCount = extracted.listeners.filter((r) => r.exposed).length;
     const systemCount = extracted.listeners.filter((r) => r.kind !== "worktree").length;
-    const outCount = extracted.outbound.filter((o) => showTimewait.checked || o.flow.state !== "TIME_WAIT").length;
+    const outCount = extracted.outbound.filter((o) => showTimewait || o.flow.state !== "TIME_WAIT").length;
+    const agents = [...extracted.launcherCounts.entries()].sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]));
 
-    const defs = [
-      { id: "running", label: "Running", count: wtCount > 0 ? wtCount : extracted.listeners.length, icon: "" }
+    const allDefs = [
+      { id: "running", label: "Running", count: wtCount > 0 ? wtCount : extracted.listeners.length, icon: "radio", prio: 100 }
     ];
 
-    const agents = [...extracted.launcherCounts.entries()].sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]));
-    for (const [name, count] of agents.slice(0, 3)) {
-      defs.push({ id: `agent:${name}`, label: name, count, icon: SVG_SPARKLE });
-    }
+    agents.forEach(([name, count], idx) => {
+      allDefs.push({
+        id: `agent:${name}`,
+        label: name,
+        count,
+        icon: "sparkles",
+        prio: idx === 0 ? 85 : (idx === 1 ? 45 : 20)
+      });
+    });
 
-    if (exposedCount > 0 || activeTab === "exposed") {
-      defs.push({ id: "exposed", label: "Exposed", count: exposedCount, warn: exposedCount > 0 });
-    }
-    defs.push({ id: "outbound", label: "Outbound", count: outCount });
-    if (extracted.sessions.length > 0 || activeTab === "sessions") {
-      defs.push({ id: "sessions", label: "Sessions", count: extracted.sessions.length });
-    }
+    allDefs.push({ id: "outbound", label: "Outbound", count: outCount, icon: "arrow-up-right", prio: 90 });
+
     if (extracted.sweep.length > 0 || activeTab === "sweep") {
-      defs.push({ id: "sweep", label: "Sweep", count: extracted.sweep.length, warn: extracted.sweep.length > 0 });
+      allDefs.push({ id: "sweep", label: "Sweep", count: extracted.sweep.length, icon: "sparkles", warn: extracted.sweep.length > 0, prio: 80 });
     }
-    if (systemCount > 0) {
-      defs.push({ id: "system", label: "System", count: systemCount });
+    if (extracted.sessions.length > 0 || activeTab === "sessions") {
+      allDefs.push({ id: "sessions", label: "Sessions", count: extracted.sessions.length, icon: "terminal", prio: 60 });
+    }
+    if (exposedCount > 0 || activeTab === "exposed") {
+      allDefs.push({ id: "exposed", label: "Exposed", count: exposedCount, icon: "shield-alert", warn: exposedCount > 0, prio: 50 });
+    }
+    if (systemCount > 0 || activeTab === "system") {
+      allDefs.push({ id: "system", label: "System", count: systemCount, icon: "server", prio: 75 });
     }
 
-    // If active agent tab disappeared, fall back cleanly to running
-    if (!defs.some((d) => d.id === activeTab)) {
+    if (!allDefs.some((d) => d.id === activeTab)) {
       activeTab = "running";
     }
 
-    const sig = defs.map((d) => `${d.id}:${d.count}:${d.warn ? 1 : 0}:${d.id === activeTab ? 1 : 0}`).join("|");
-    if (segBar.dataset.sig === sig) return;
-    segBar.dataset.sig = sig;
-    segBar.textContent = "";
+    let primaryDefs = allDefs;
+    let overflowDefs = [];
+    if (allDefs.length > PRIMARY_TAB_LIMIT) {
+      const keepIds = new Set(
+        [...allDefs].sort((a, b) => b.prio - a.prio).slice(0, PRIMARY_TAB_LIMIT).map((d) => d.id)
+      );
+      primaryDefs = allDefs.filter((d) => keepIds.has(d.id));
+      overflowDefs = allDefs.filter((d) => !keepIds.has(d.id));
+    }
 
-    for (const d of defs) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.role = "tab";
-      btn.className = "seg-pill";
-      btn.dataset.tab = d.id;
+    const activeOverflow = overflowDefs.find((d) => d.id === activeTab) || null;
+    const primaryKeySig = primaryDefs.map((d) => d.id).join("|");
+
+    if (segBar.dataset.keys !== primaryKeySig) {
+      segBar.dataset.keys = primaryKeySig;
+      for (const [id, el] of [...pillMap.entries()]) {
+        if (!primaryDefs.some((d) => d.id === id)) {
+          el.remove();
+          pillMap.delete(id);
+        }
+      }
+      for (const d of primaryDefs) {
+        let btn = pillMap.get(d.id);
+        if (!btn) {
+          btn = document.createElement("button");
+          btn.type = "button";
+          btn.role = "tab";
+          btn.className = "seg-pill";
+          btn.dataset.tab = d.id;
+          btn.innerHTML = `${ico(d.icon, 13)}<span class="seg-lbl"></span><span class="seg-badge"></span>`;
+          btn.addEventListener("click", () => setActiveTab(d.id, true));
+          pillMap.set(d.id, btn);
+        }
+        segBar.insertBefore(btn, segMoreWrap);
+      }
+    }
+
+    for (const d of primaryDefs) {
+      const btn = pillMap.get(d.id);
       const selected = d.id === activeTab;
       btn.setAttribute("aria-selected", selected ? "true" : "false");
       btn.tabIndex = selected ? 0 : -1;
-      const badgeCls = d.warn && !selected ? "seg-badge warn" : "seg-badge";
-      btn.innerHTML = `${d.icon || ""}<span>${esc(d.label)}</span><span class="${badgeCls}">${esc(d.count)}</span>`;
-      btn.addEventListener("click", () => setActiveTab(d.id));
-      segBar.appendChild(btn);
+      setText(btn.querySelector(".seg-lbl"), d.label);
+      const badge = btn.querySelector(".seg-badge");
+      badge.className = d.warn && !selected ? "seg-badge warn" : "seg-badge";
+      setText(badge, String(d.count));
+    }
+
+    if (overflowDefs.length > 0) {
+      segMoreWrap.hidden = false;
+      segMoreBtn.setAttribute("aria-selected", activeOverflow ? "true" : "false");
+      if (activeOverflow) {
+        segMoreIco.setAttribute("href", `#ico-${activeOverflow.icon}`);
+        setText(segMoreLabel, activeOverflow.label);
+        segMoreBadge.hidden = false;
+        segMoreBadge.className = activeOverflow.warn ? "seg-badge warn" : "seg-badge";
+        setText(segMoreBadge, String(activeOverflow.count));
+      } else {
+        segMoreIco.setAttribute("href", "#ico-sliders");
+        setText(segMoreLabel, "More");
+        segMoreBadge.hidden = true;
+      }
+
+      const overSig = overflowDefs.map((d) => `${d.id}:${d.count}:${d.id === activeTab ? 1 : 0}`).join("|");
+      if (segMoreMenu.dataset.sig !== overSig) {
+        segMoreMenu.dataset.sig = overSig;
+        segMoreMenu.textContent = "";
+        const lbl = document.createElement("div");
+        lbl.className = "popover-section-label";
+        lbl.textContent = "Additional views";
+        segMoreMenu.appendChild(lbl);
+
+        for (const d of overflowDefs) {
+          const item = document.createElement("button");
+          item.type = "button";
+          item.role = "option";
+          item.className = "popover-item";
+          item.setAttribute("aria-selected", d.id === activeTab ? "true" : "false");
+          item.innerHTML =
+            `${ico(d.icon, 13)}` +
+            `<span>${esc(d.label)}</span>` +
+            `<span class="popover-item-meta"><span>${esc(d.count)}</span><span class="popover-check">${ico("check", 13)}</span></span>`;
+          item.addEventListener("click", () => {
+            morePopover.close();
+            setActiveTab(d.id, true);
+          });
+          segMoreMenu.appendChild(item);
+        }
+      }
+    } else {
+      segMoreWrap.hidden = true;
+      morePopover.close();
     }
 
     for (const btn of dockBtns) {
@@ -1835,6 +2622,8 @@ try {
       if (isCur) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
     }
+
+    requestAnimationFrame(() => updateSegIndicator(false));
   }
 
   segBar.addEventListener("keydown", (e) => {
@@ -1849,14 +2638,94 @@ try {
     if (next !== -1) {
       e.preventDefault();
       pills[next].focus();
-      setActiveTab(pills[next].dataset.tab);
+      setActiveTab(pills[next].dataset.tab, false);
     }
   });
 
-  // ── Listener Row Component (Keyed) ────────────────────────────────
-  const rowCache = new Map();
+  // ── Context-Aware Custom Sort / Group Popover ─────────────────────
+  const SORT_OPTIONS = {
+    listener: [
+      { value: "worktree", label: "Worktree", full: "Group by worktree", icon: "layers" },
+      { value: "port", label: "Port", full: "Sort by port", icon: "hash" },
+      { value: "idle", label: "Idle time", full: "Sort by idle time", icon: "clock" },
+      { value: "rss", label: "Memory", full: "Sort by memory", icon: "cpu" }
+    ],
+    outbound: [
+      { value: "state", label: "State", full: "Sort by socket state", icon: "activity" },
+      { value: "rtt", label: "Latency", full: "Sort by RTT latency", icon: "clock" },
+      { value: "bytes", label: "Traffic", full: "Sort by bytes received", icon: "arrow-up-down" }
+    ],
+    sweep: [
+      { value: "idle", label: "Idle time", full: "Sort by idle time", icon: "clock" },
+      { value: "port", label: "Port", full: "Sort by port", icon: "hash" }
+    ],
+    session: [
+      { value: "recent", label: "Recent", full: "Sort by most recent", icon: "clock" },
+      { value: "leftovers", label: "Leftovers", full: "Sort by leftover ports", icon: "sparkles" }
+    ]
+  };
 
-  function getOrPatchRow(rec) {
+  function renderSortControl() {
+    const mode = currentMode();
+    const opts = SORT_OPTIONS[mode];
+    const curVal = sortByMode[mode];
+    const activeOpt = opts.find((o) => o.value === curVal) || opts[0];
+
+    sortTriggerIco.setAttribute("href", `#ico-${activeOpt.icon}`);
+    setText(sortTriggerLabel, activeOpt.label);
+
+    const sig = `${mode}:${curVal}:${mode === "outbound" ? (showTimewait ? 1 : 0) : 0}`;
+    if (sortMenu.dataset.sig === sig) return;
+    sortMenu.dataset.sig = sig;
+    sortMenu.textContent = "";
+
+    const header = document.createElement("div");
+    header.className = "popover-section-label";
+    header.textContent = mode === "listener" ? "Organize listeners" : "Sort order";
+    sortMenu.appendChild(header);
+
+    for (const opt of opts) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.role = "option";
+      btn.className = "popover-item";
+      btn.setAttribute("aria-selected", opt.value === curVal ? "true" : "false");
+      btn.innerHTML =
+        `${ico(opt.icon, 13)}` +
+        `<span>${esc(opt.full)}</span>` +
+        `<span class="popover-item-meta"><span class="popover-check">${ico("check", 13)}</span></span>`;
+      btn.addEventListener("click", () => {
+        sortByMode[mode] = opt.value;
+        sortPopover.close(true);
+        render();
+      });
+      sortMenu.appendChild(btn);
+    }
+
+    if (mode === "outbound") {
+      const div = document.createElement("div");
+      div.className = "popover-divider";
+      sortMenu.appendChild(div);
+
+      const tw = document.createElement("button");
+      tw.type = "button";
+      tw.role = "menuitemcheckbox";
+      tw.className = "popover-item";
+      tw.setAttribute("aria-checked", showTimewait ? "true" : "false");
+      tw.innerHTML =
+        `${ico("clock", 13)}` +
+        `<span>Show TIME_WAIT</span>` +
+        `<span class="popover-item-meta"><span class="popover-check">${ico("check", 13)}</span></span>`;
+      tw.addEventListener("click", () => {
+        showTimewait = !showTimewait;
+        render();
+      });
+      sortMenu.appendChild(tw);
+    }
+  }
+
+  // ── Listener Row Component (Keyed) ────────────────────────────────
+  function getOrPatchListenerRow(rec) {
     let el = rowCache.get(rec.key);
     if (!el) {
       el = document.createElement("div");
@@ -1880,17 +2749,17 @@ try {
           '<span class="obj-stat-top"></span>' +
           '<span class="obj-stat-sub"></span>' +
         '</div>';
-      el.addEventListener("click", () => selectListener(rec.key, true));
+      el.addEventListener("click", () => selectCurrentItem(rec.key, true, true));
       el.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          selectListener(rec.key, true);
+          selectCurrentItem(rec.key, true, false);
         }
       });
       rowCache.set(rec.key, el);
     }
 
-    el.setAttribute("aria-selected", rec.key === selectedKey ? "true" : "false");
+    el.setAttribute("aria-selected", rec.key === selectedByMode.listener ? "true" : "false");
 
     const badge = el.querySelector(".rt-badge");
     const spec = runtimeBadgeSpec(rec.runtime, rec.kind === "other");
@@ -1924,7 +2793,7 @@ try {
       agentEl.hidden = false;
       if (agentEl.dataset.l !== rec.launcher) {
         agentEl.dataset.l = rec.launcher;
-        agentEl.innerHTML = `${SVG_SPARKLE}<span>${esc(rec.launcher)}</span>`;
+        agentEl.innerHTML = `${ico("sparkles", 11)}<span>${esc(rec.launcher)}</span>`;
       }
     } else {
       agentEl.hidden = true;
@@ -1988,37 +2857,54 @@ try {
     searchWrap.classList.toggle("has-query", needle.length > 0);
 
     const extracted = extractData(latest);
-    recordsByKey = new Map(extracted.listeners.map((r) => [r.key, r]));
+    listenersByKey = new Map(extracted.listeners.map((r) => [r.key, r]));
+    outboundByKey = new Map(extracted.outbound.map((o) => [o.key, o]));
+    sweepByKey = new Map(extracted.sweep.map((c) => [c.key, c]));
+    sessionsByKey = new Map(extracted.sessions.map((s) => [s.key, s]));
 
-    // Prune stale row cache entries
     for (const k of rowCache.keys()) {
-      if (!recordsByKey.has(k)) rowCache.delete(k);
+      if (!listenersByKey.has(k)) rowCache.delete(k);
     }
 
     renderTriage(extracted.triage, extracted.listeners);
     renderSegBar(extracted);
+    renderSortControl();
 
     outboundToolbar.hidden = activeTab !== "outbound";
-    groupModeEl.hidden = activeTab === "outbound" || activeTab === "sessions" || activeTab === "sweep";
+    timewaitBtn.setAttribute("aria-pressed", showTimewait ? "true" : "false");
 
+    visibleKeys = [];
     if (activeTab === "outbound") {
       renderOutboundView(extracted.outbound, needle);
-      setInspectorVisible(false);
-      return;
-    }
-    if (activeTab === "sessions") {
+    } else if (activeTab === "sessions") {
       renderSessionsView(extracted.sessions, needle);
-      setInspectorVisible(false);
-      return;
-    }
-    if (activeTab === "sweep") {
+    } else if (activeTab === "sweep") {
       renderSweepView(extracted.sweep, needle);
-      setInspectorVisible(false);
-      return;
+    } else {
+      renderListenersView(extracted.listeners, needle);
     }
 
-    // Filter listeners by active tab + search
-    let filtered = extracted.listeners;
+    const mode = currentMode();
+    const mapForMode = mode === "outbound" ? outboundByKey
+      : mode === "sweep" ? sweepByKey
+      : mode === "session" ? sessionsByKey
+      : listenersByKey;
+
+    if (selectedByMode[mode] && !mapForMode.has(selectedByMode[mode])) {
+      selectedByMode[mode] = null;
+    }
+    if (!inspectorDismissed && inspectorOpen && !selectedByMode[mode] && visibleKeys.length > 0) {
+      selectedByMode[mode] = visibleKeys[0];
+      const firstRow = listRoot.querySelector(`[data-key="${CSS.escape(visibleKeys[0])}"]`);
+      if (firstRow) firstRow.setAttribute("aria-selected", "true");
+    }
+
+    setInspectorVisible(inspectorOpen, false);
+    renderInspector();
+  }
+
+  function renderListenersView(listeners, needle) {
+    let filtered = listeners;
     if (activeTab === "exposed") {
       filtered = filtered.filter((r) => r.exposed);
     } else if (activeTab === "system") {
@@ -2031,7 +2917,7 @@ try {
       filtered = filtered.filter((r) => r.searchBlob.includes(needle));
     }
 
-    const mode = groupModeEl.value;
+    const mode = sortByMode.listener;
     const wtRecs = [];
     const sysRecs = [];
     const othRecs = [];
@@ -2053,8 +2939,6 @@ try {
     }
 
     const sections = [];
-    visibleKeys = [];
-
     if (mode === "worktree") {
       const grouped = new Map();
       for (const r of wtRecs) {
@@ -2072,8 +2956,7 @@ try {
       }
       for (const grp of grouped.values()) {
         const sorted = sortListeners(grp.recs, "port");
-        const sec = buildWorktreeSection(grp.key, grp.repo, grp.branch, grp.path, sorted);
-        sections.push(sec);
+        sections.push(buildWorktreeSection(grp.key, grp.repo, grp.branch, grp.path, sorted));
         if (!collapsedGroups.has(grp.key)) {
           for (const r of sorted) visibleKeys.push(r.key);
         }
@@ -2085,7 +2968,7 @@ try {
       box.className = "group-rows";
       const sorted = sortListeners(wtRecs, mode);
       for (const r of sorted) {
-        box.appendChild(getOrPatchRow(r));
+        box.appendChild(getOrPatchListenerRow(r));
         visibleKeys.push(r.key);
       }
       sec.appendChild(box);
@@ -2134,17 +3017,6 @@ try {
     } else {
       reconcileChildren(listRoot, sections);
     }
-
-    // Auto-select first listener on wide desktop if inspector is open
-    if (selectedKey && !recordsByKey.has(selectedKey)) {
-      selectedKey = null;
-    }
-    if (!inspectorDismissed && inspectorOpen && !selectedKey && visibleKeys.length > 0) {
-      selectedKey = visibleKeys[0];
-    }
-
-    setInspectorVisible(inspectorOpen);
-    renderInspector();
   }
 
   function buildWorktreeSection(gKey, name, branch, path, recs) {
@@ -2157,9 +3029,9 @@ try {
     btn.className = "group-toggle";
     btn.setAttribute("aria-expanded", expanded ? "true" : "false");
     btn.innerHTML =
-      `<span class="group-chev">${SVG_CHEV}</span>` +
+      `<span class="group-chev">${ico("chevron-down", 12)}</span>` +
       `<span class="group-name">${esc(name)}</span>` +
-      (branch ? `<span class="branch-pill">${SVG_BRANCH}<span>${esc(branch)}</span></span>` : "") +
+      (branch ? `<span class="branch-pill">${ico("git-branch", 11)}<span>${esc(branch)}</span></span>` : "") +
       (path ? `<span class="group-path">${esc(shortPath(path))}</span>` : "") +
       `<span class="group-count">${recs.length}</span>`;
     btn.addEventListener("click", () => {
@@ -2172,7 +3044,7 @@ try {
     if (expanded) {
       const box = document.createElement("div");
       box.className = "group-rows";
-      for (const r of recs) box.appendChild(getOrPatchRow(r));
+      for (const r of recs) box.appendChild(getOrPatchListenerRow(r));
       sec.appendChild(box);
     }
     return sec;
@@ -2186,7 +3058,7 @@ try {
     btn.className = "fold-trigger";
     btn.setAttribute("aria-expanded", open ? "true" : "false");
     btn.innerHTML =
-      `<span class="group-chev" style="${open ? "" : "transform:rotate(-90deg)"}">${SVG_CHEV}</span>` +
+      `<span class="group-chev">${ico("chevron-down", 12)}</span>` +
       `<span class="fold-title">${esc(title)}</span>` +
       `<span class="group-count" style="margin-left:0">${count}</span>` +
       `<span class="fold-note">${esc(note)}</span>`;
@@ -2195,20 +3067,28 @@ try {
     if (open) {
       const box = document.createElement("div");
       box.className = "group-rows";
-      for (const r of recs) box.appendChild(getOrPatchRow(r));
+      for (const r of recs) box.appendChild(getOrPatchListenerRow(r));
       sec.appendChild(box);
     }
     return sec;
   }
 
-  // ── Outbound / Sessions / Sweep Subviews ──────────────────────────
+  // ── Outbound / Sessions / Sweep Views (Selectable + Polymorphic) ──
   function renderOutboundView(outbound, needle) {
-    let rows = showTimewait.checked ? outbound : outbound.filter((o) => o.flow.state !== "TIME_WAIT");
+    let rows = showTimewait ? outbound : outbound.filter((o) => o.flow.state !== "TIME_WAIT");
     if (needle) rows = rows.filter((o) => o.searchBlob.includes(needle));
-    const hiddenTw = showTimewait.checked
+    const hiddenTw = showTimewait
       ? 0
       : outbound.filter((o) => o.flow.state === "TIME_WAIT" && (!needle || o.searchBlob.includes(needle))).length;
     setText(outboundCount, `${rows.length} ${rows.length === 1 ? "flow" : "flows"}${hiddenTw > 0 ? ` · ${hiddenTw} TIME_WAIT hidden` : ""}`);
+
+    const order = sortByMode.outbound;
+    const stateRank = (s) => s === "CLOSE_WAIT" ? 0 : (s === "ESTABLISHED" ? 1 : (s === "SYN_SENT" ? 2 : 3));
+    rows = [...rows].sort((a, b) => {
+      if (order === "rtt") return (b.flow.rtt_ms ?? -1) - (a.flow.rtt_ms ?? -1);
+      if (order === "bytes") return (b.flow.bytes_received ?? 0) - (a.flow.bytes_received ?? 0);
+      return stateRank(a.flow.state) - stateRank(b.flow.state) || collator.compare(a.title, b.title);
+    });
 
     if (rows.length === 0) {
       listRoot.innerHTML = '<div class="state-box"><h2>No outbound connections</h2><p>No active outbound sockets match the current filter.</p></div>';
@@ -2218,9 +3098,13 @@ try {
     const box = document.createElement("div");
     box.className = "group-rows";
     for (const item of rows.slice(0, 120)) {
+      visibleKeys.push(item.key);
       const row = document.createElement("div");
       row.className = "obj-row";
-      row.style.cursor = "default";
+      row.role = "button";
+      row.tabIndex = 0;
+      row.dataset.key = item.key;
+      row.setAttribute("aria-selected", item.key === selectedByMode.outbound ? "true" : "false");
       const spec = runtimeBadgeSpec(item.runtime, false);
       const stCls = item.flow.state === "CLOSE_WAIT" ? "bad" : (item.flow.state === "ESTABLISHED" ? "live" : "");
       const rtt = item.flow.rtt_ms != null ? `${Number(item.flow.rtt_ms).toFixed(1)} ms` : "—";
@@ -2235,6 +3119,13 @@ try {
           `<span class="obj-stat-top ${stCls}">${esc(item.flow.state)}</span>` +
           `<span class="obj-stat-sub">${esc([rtt, xfer].filter(Boolean).join(" · "))}</span>` +
         `</div>`;
+      row.addEventListener("click", () => selectCurrentItem(item.key, true, true));
+      row.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectCurrentItem(item.key, true, false);
+        }
+      });
       box.appendChild(row);
     }
     listRoot.replaceChildren(box);
@@ -2245,6 +3136,9 @@ try {
     if (needle) {
       rows = rows.filter((s) => `${s.id} ${(s.command || []).join(" ")}`.toLowerCase().includes(needle));
     }
+    if (sortByMode.session === "leftovers") {
+      rows = [...rows].sort((a, b) => (b.leftover_port_count || 0) - (a.leftover_port_count || 0));
+    }
     if (rows.length === 0) {
       listRoot.innerHTML = '<div class="state-box"><h2>No recorded sessions</h2><p>Run a coding agent or server inside <code>whose run -- &lt;cmd&gt;</code> to track ports, remotes, and leftovers here.</p></div>';
       return;
@@ -2252,15 +3146,19 @@ try {
     const box = document.createElement("div");
     box.className = "group-rows";
     for (const s of rows) {
+      visibleKeys.push(s.key);
       const row = document.createElement("div");
       row.className = "obj-row";
-      row.style.cursor = "default";
+      row.role = "button";
+      row.tabIndex = 0;
+      row.dataset.key = s.key;
+      row.setAttribute("aria-selected", s.key === selectedByMode.session ? "true" : "false");
       const running = !s.ended_at;
       const cmd = (s.command || []).join(" ") || s.id;
       const statusTxt = running ? "running" : `exit ${s.exit_code ?? 0}`;
       const statusCls = running ? "live" : (s.leftover_port_count > 0 ? "warn" : "");
       row.innerHTML =
-        `<span class="rt-badge rt-agent">${SVG_SPARKLE}</span>` +
+        `<span class="rt-badge rt-agent">${ico("terminal", 14)}</span>` +
         `<div class="obj-main">` +
           `<div class="obj-top">` +
             `<span class="obj-title">${esc(cmd)}</span>` +
@@ -2271,9 +3169,15 @@ try {
         `</div>` +
         `<div class="obj-right">` +
           `<span class="obj-stat-top ${statusCls}">${esc(statusTxt)}</span>` +
-          `<button type="button" class="copy-mini">copy cmd</button>` +
+          `<span class="obj-stat-sub">${s.port_count} ${s.port_count === 1 ? "port" : "ports"}</span>` +
         `</div>`;
-      row.querySelector(".copy-mini").addEventListener("click", () => copyText(`whose session ${s.id}`));
+      row.addEventListener("click", () => selectCurrentItem(s.key, true, true));
+      row.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectCurrentItem(s.key, true, false);
+        }
+      });
       box.appendChild(row);
     }
     listRoot.replaceChildren(box);
@@ -2284,6 +3188,10 @@ try {
     if (needle) {
       rows = rows.filter((c) => `${c.port} ${c.comm} ${c.cmdline} ${c.reason} ${c.tier}`.toLowerCase().includes(needle));
     }
+    rows = [...rows].sort((a, b) => {
+      if (sortByMode.sweep === "port") return (a.port || 0) - (b.port || 0);
+      return (b.idle_ms || 0) - (a.idle_ms || 0) || (a.port || 0) - (b.port || 0);
+    });
     if (rows.length === 0) {
       listRoot.innerHTML = '<div class="state-box"><h2>All clean</h2><p>No leftover ended-session servers or orphaned idle listeners detected.</p></div>';
       return;
@@ -2291,52 +3199,78 @@ try {
     const box = document.createElement("div");
     box.className = "group-rows";
     for (const c of rows) {
+      visibleKeys.push(c.key);
       const row = document.createElement("div");
       row.className = "obj-row";
-      row.style.cursor = "default";
-      const idleTxt = c.idle_ms != null ? `idle ${fmtDurationMs(c.idle_ms)}` : (c.idle_status === "no_clients" ? "no clients" : "");
+      row.role = "button";
+      row.tabIndex = 0;
+      row.dataset.key = c.key;
+      row.setAttribute("aria-selected", c.key === selectedByMode.sweep ? "true" : "false");
+      const idleTxt = c.idle_ms != null ? `idle ${fmtDurationMs(c.idle_ms)}` : (c.idle_status === "no_clients" ? "no clients" : "idle");
       row.innerHTML =
-        `<span class="rt-badge rt-rust">${SVG_SPARKLE}</span>` +
+        `<span class="rt-badge rt-rust">${ico("sparkles", 14)}</span>` +
         `<div class="obj-main">` +
           `<div class="obj-top">` +
             `<span class="obj-title">${esc(c.comm)}</span>` +
             `<span class="port-chip">:${esc(c.port)}</span>` +
             `<span class="bind-chip">${esc(c.tier)}</span>` +
           `</div>` +
-          `<div class="obj-sub">${esc(c.reason)}${idleTxt ? ` · ${esc(idleTxt)}` : ""}</div>` +
+          `<div class="obj-sub">${esc(c.reason)}${c.cmdline ? ` · ${esc(c.cmdline)}` : ""}</div>` +
         `</div>` +
         `<div class="obj-right">` +
-          `<button type="button" class="copy-mini">copy kill</button>` +
+          `<span class="obj-stat-top warn">${esc(idleTxt)}</span>` +
+          `<span class="obj-stat-sub">pid ${esc(c.pid || "—")}</span>` +
         `</div>`;
-      row.querySelector(".copy-mini").addEventListener("click", () => copyText(c.kill_command || `whose kill :${c.port}`));
+      row.addEventListener("click", () => selectCurrentItem(c.key, true, true));
+      row.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectCurrentItem(c.key, true, false);
+        }
+      });
       box.appendChild(row);
     }
     listRoot.replaceChildren(box);
   }
 
-  // ── Collapsible Right Inspector ───────────────────────────────────
-  function setInspectorVisible(open) {
-    inspector.hidden = !open;
+  // ── Persistent Polymorphic Right Inspector ────────────────────────
+  function setInspectorVisible(open, animate = false) {
+    const wasHidden = inspectorWrap.hidden;
+    inspectorWrap.hidden = !open;
     workspace.classList.toggle("inspector-open", open);
     inspToggle.setAttribute("aria-pressed", open ? "true" : "false");
+
+    if (open && wasHidden && animate && !reduceMotionQuery.matches && typeof inspector.animate === "function") {
+      inspector.animate(
+        [
+          { opacity: 0, transform: "translateX(10px)" },
+          { opacity: 1, transform: "translateX(0)" }
+        ],
+        { duration: 200, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
+      );
+    }
   }
 
-  function selectListener(key, openPanel) {
-    selectedKey = key;
+  function selectCurrentItem(key, openPanel, animateOpen) {
+    const mode = currentMode();
+    selectedByMode[mode] = key;
     if (openPanel) {
       inspectorOpen = true;
       inspectorDismissed = false;
     }
+    setInspectorVisible(inspectorOpen, animateOpen);
     render();
-    liveline.resetScale();
+    if (mode === "listener" || mode === "sweep") liveline.resetScale();
   }
 
   inspToggle.addEventListener("click", () => {
     inspectorOpen = !inspectorOpen;
     inspectorDismissed = !inspectorOpen;
-    if (inspectorOpen && !selectedKey && visibleKeys.length > 0) {
-      selectedKey = visibleKeys[0];
+    const mode = currentMode();
+    if (inspectorOpen && !selectedByMode[mode] && visibleKeys.length > 0) {
+      selectedByMode[mode] = visibleKeys[0];
     }
+    setInspectorVisible(inspectorOpen, true);
     render();
   });
 
@@ -2346,22 +3280,73 @@ try {
     render();
   });
 
+  function resetInspectorSections() {
+    iWarn.hidden = true;
+    iWarn.className = "insp-warn";
+    iChartWell.hidden = true;
+    iEndpointSec.hidden = true;
+    iCmdSec.hidden = true;
+    iCwdSec.hidden = true;
+    iChainSec.hidden = true;
+    iSupSec.hidden = true;
+    iEnvSec.hidden = true;
+    iOutSec.hidden = true;
+    activeChartKey = null;
+    activeCmdToCopy = "";
+  }
+
+  function renderKpis(cells) {
+    const sig = cells.map(([k, v]) => `${k}=${v}`).join("|");
+    if (iKpis.dataset.sig === sig) return;
+    iKpis.dataset.sig = sig;
+    iKpis.innerHTML = cells
+      .map(([k, v]) => `<div class="kpi-cell"><span class="kpi-k">${esc(k)}</span><span class="kpi-v">${esc(v)}</span></div>`)
+      .join("");
+  }
+
   function renderInspector() {
-    if (!inspectorOpen) return;
-    const rec = selectedKey ? recordsByKey.get(selectedKey) : null;
-    if (!rec) {
-      iEmpty.hidden = false;
-      iBody.hidden = true;
-      iPort.hidden = true;
-      setText(iTitle, "Inspector");
-      setText(iSub, "");
-      iBadge.className = "rt-badge rt-service";
-      iBadge.innerHTML = runtimeBadgeSpec("service", false).html;
+    if (!inspectorOpen) {
+      activeChartKey = null;
       return;
     }
 
+    const mode = currentMode();
+    if (mode === "outbound") {
+      renderOutboundInspector(outboundByKey.get(selectedByMode.outbound));
+      return;
+    }
+    if (mode === "sweep") {
+      renderSweepInspector(sweepByKey.get(selectedByMode.sweep));
+      return;
+    }
+    if (mode === "session") {
+      renderSessionInspector(sessionsByKey.get(selectedByMode.session));
+      return;
+    }
+    renderListenerInspector(listenersByKey.get(selectedByMode.listener));
+  }
+
+  function showEmptyInspector(message) {
+    iEmpty.hidden = false;
+    iBody.hidden = true;
+    iPort.hidden = true;
+    activeChartKey = null;
+    setText(iTitle, "Inspector");
+    setText(iSub, "");
+    setText(iEmptyText, message);
+    iBadge.dataset.rt = "rt-service";
+    iBadge.className = "rt-badge rt-service";
+    iBadge.innerHTML = ico("panel-right", 14);
+  }
+
+  function renderListenerInspector(rec) {
+    if (!rec) {
+      showEmptyInspector("Select any listener to inspect live traffic, command, ancestry, and outbound flows.");
+      return;
+    }
     iEmpty.hidden = true;
     iBody.hidden = false;
+    resetInspectorSections();
 
     const spec = runtimeBadgeSpec(rec.runtime, rec.kind === "other");
     if (iBadge.dataset.rt !== spec.cls) {
@@ -2382,7 +3367,7 @@ try {
     if (rec.launcher) subBits.push(rec.launcher);
     setText(iSub, subBits.join(" · "));
 
-    const actSig = `${rec.key}:${rec.proc.pid}`;
+    const actSig = `listener:${rec.key}:${rec.proc.pid}`;
     if (iActions.dataset.sig !== actSig) {
       iActions.dataset.sig = actSig;
       iActions.textContent = "";
@@ -2392,31 +3377,26 @@ try {
         a.href = `http://localhost:${rec.listen.port}`;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
-        a.innerHTML = `<span>Open localhost</span>${SVG_OPEN}`;
+        a.innerHTML = `<span>Open localhost</span>${ico("arrow-up-right", 13)}`;
         iActions.appendChild(a);
       }
-      const kb = document.createElement("button");
-      kb.type = "button";
-      kb.className = "action-pill";
-      kb.innerHTML = `${SVG_TERM}<span>Copy kill cmd</span>`;
-      kb.addEventListener("click", () => copyText(`whose kill :${rec.listen.port}`));
-      iActions.appendChild(kb);
+      iActions.appendChild(createMorphButton("Copy kill cmd", "terminal", (btn) => {
+        copyText(`whose kill :${rec.listen.port}`, btn);
+      }));
       if (rec.proc.pid > 0) {
-        const pb = document.createElement("button");
-        pb.type = "button";
-        pb.className = "action-pill mono";
-        pb.textContent = `PID ${rec.proc.pid}`;
-        pb.addEventListener("click", () => copyText(String(rec.proc.pid)));
-        iActions.appendChild(pb);
+        iActions.appendChild(createMorphButton(`PID ${rec.proc.pid}`, "hash", (btn) => {
+          copyText(String(rec.proc.pid), btn);
+        }, "action-pill mono"));
       }
     }
 
     if (rec.listen.warning) {
       iWarn.hidden = false;
-      iWarn.innerHTML = `${SVG_WARN}<span>${esc(rec.listen.warning)}</span>`;
-    } else {
-      iWarn.hidden = true;
+      iWarn.innerHTML = `${ico("alert-triangle", 14)}<span>${esc(rec.listen.warning)}</span>`;
     }
+
+    iChartWell.hidden = false;
+    activeChartKey = rec.key;
 
     const clients = rec.listen.active_clients != null ? String(rec.listen.active_clients) : "—";
     const idleVal = rec.listen.idle_ms != null
@@ -2424,47 +3404,231 @@ try {
       : (rec.listen.idle_status === "no_clients" ? "none" : "—");
     const memVal = rec.proc.rss_bytes ? fmtBytes(rec.proc.rss_bytes) : "—";
     const upVal = rec.proc.uptime || "—";
-    const kpiSig = `${clients}|${idleVal}|${memVal}|${upVal}`;
-    if (iKpis.dataset.sig !== kpiSig) {
-      iKpis.dataset.sig = kpiSig;
-      iKpis.innerHTML = [
-        ["Clients", clients],
-        ["Idle", idleVal],
-        ["Memory", memVal],
-        ["Uptime", upVal]
-      ].map(([k, v]) => `<div class="kpi-cell"><span class="kpi-k">${esc(k)}</span><span class="kpi-v">${esc(v)}</span></div>`).join("");
+    renderKpis([["Clients", clients], ["Idle", idleVal], ["Memory", memVal], ["Uptime", upVal]]);
+
+    populateProcessDetails(rec.proc, rec.key);
+  }
+
+  function renderOutboundInspector(item) {
+    if (!item) {
+      showEmptyInspector("Select any outbound connection to inspect endpoints, latency, and owning process.");
+      return;
+    }
+    iEmpty.hidden = true;
+    iBody.hidden = false;
+    resetInspectorSections();
+
+    const spec = runtimeBadgeSpec(item.runtime, false);
+    if (iBadge.dataset.rt !== spec.cls) {
+      iBadge.dataset.rt = spec.cls;
+      iBadge.className = `rt-badge ${spec.cls}`;
+      iBadge.innerHTML = spec.html;
     }
 
-    if (rec.proc.cmdline) {
+    setText(iTitle, item.title);
+    iPort.hidden = false;
+    setText(iPort, item.flow.state);
+
+    const subBits = [item.project.repo || "system"];
+    if (item.project.branch) subBits.push(item.project.branch);
+    if (item.launcher) subBits.push(item.launcher);
+    setText(iSub, subBits.join(" · "));
+
+    const actSig = `out:${item.key}`;
+    if (iActions.dataset.sig !== actSig) {
+      iActions.dataset.sig = actSig;
+      iActions.textContent = "";
+      iActions.appendChild(createMorphButton("Copy remote", "copy", (btn) => {
+        copyText(item.flow.remote, btn);
+      }));
+      if (item.proc.pid > 0) {
+        iActions.appendChild(createMorphButton(`PID ${item.proc.pid}`, "hash", (btn) => {
+          copyText(String(item.proc.pid), btn);
+        }, "action-pill mono"));
+      }
+      const matchingListener = [...listenersByKey.values()].find((l) => l.proc.pid === item.proc.pid);
+      if (matchingListener) {
+        const jump = document.createElement("button");
+        jump.type = "button";
+        jump.className = "action-pill";
+        jump.innerHTML = `${ico("radio", 13)}<span>:${matchingListener.listen.port}</span>`;
+        jump.addEventListener("click", () => {
+          selectedByMode.listener = matchingListener.key;
+          setActiveTab("running", true);
+        });
+        iActions.appendChild(jump);
+      }
+    }
+
+    if (item.flow.state === "CLOSE_WAIT") {
+      iWarn.hidden = false;
+      iWarn.className = "insp-warn bad";
+      iWarn.innerHTML = `${ico("alert-circle", 14)}<span>Remote closed this connection; local process has not closed the socket.</span>`;
+    }
+
+    const rtt = item.flow.rtt_ms != null ? `${Number(item.flow.rtt_ms).toFixed(1)}ms` : "—";
+    const rx = item.flow.bytes_received != null ? fmtBytes(item.flow.bytes_received) : "—";
+    const tx = item.flow.bytes_sent != null ? fmtBytes(item.flow.bytes_sent) : "—";
+    const ret = item.flow.retrans != null ? String(item.flow.retrans) : "0";
+    renderKpis([["RTT", rtt], ["Recv", rx], ["Sent", tx], ["Retrans", ret]]);
+
+    iEndpointSec.hidden = false;
+    setText(iEndpointTitle, "Connection");
+    setText(iEndpoint, `${item.flow.local} → ${item.flow.remote}`);
+
+    populateProcessDetails(item.proc, null);
+  }
+
+  function renderSweepInspector(cand) {
+    if (!cand) {
+      showEmptyInspector("Select a cleanup candidate to review why it was flagged and copy its stop command.");
+      return;
+    }
+    iEmpty.hidden = true;
+    iBody.hidden = false;
+    resetInspectorSections();
+
+    const matched = [...listenersByKey.values()].find((l) => l.listen.port === cand.port && (!cand.pid || l.proc.pid === cand.pid));
+    const spec = matched ? runtimeBadgeSpec(matched.runtime, false) : { cls: "rt-rust", html: ico("sparkles", 14) };
+    if (iBadge.dataset.rt !== spec.cls) {
+      iBadge.dataset.rt = spec.cls;
+      iBadge.className = `rt-badge ${spec.cls}`;
+      iBadge.innerHTML = spec.html;
+    }
+
+    setText(iTitle, matched ? matched.title : cand.comm);
+    iPort.hidden = false;
+    setText(iPort, `:${cand.port}`);
+    setText(iSub, `${cand.tier} cleanup candidate`);
+
+    const killCmd = cand.kill_command || `whose kill :${cand.port}`;
+    const dryCmd = `whose kill --dry-run :${cand.port}`;
+    const actSig = `sweep:${cand.key}:${killCmd}`;
+    if (iActions.dataset.sig !== actSig) {
+      iActions.dataset.sig = actSig;
+      iActions.textContent = "";
+      iActions.appendChild(createMorphButton("Copy kill cmd", "terminal", (btn) => {
+        copyText(killCmd, btn);
+      }));
+      iActions.appendChild(createMorphButton("Copy dry-run", "copy", (btn) => {
+        copyText(dryCmd, btn);
+      }));
+      if (cand.pid > 0) {
+        iActions.appendChild(createMorphButton(`PID ${cand.pid}`, "hash", (btn) => {
+          copyText(String(cand.pid), btn);
+        }, "action-pill mono"));
+      }
+    }
+
+    iWarn.hidden = false;
+    iWarn.innerHTML = `${ico("sparkles", 14)}<span>${esc(cand.reason)}</span>`;
+
+    if (matched) {
+      iChartWell.hidden = false;
+      activeChartKey = matched.key;
+    }
+
+    const idleVal = cand.idle_ms != null ? fmtDurationMs(cand.idle_ms) : (cand.idle_status === "no_clients" ? "none" : "—");
+    const clients = matched && matched.listen.active_clients != null ? String(matched.listen.active_clients) : "0";
+    const memVal = matched && matched.proc.rss_bytes ? fmtBytes(matched.proc.rss_bytes) : "—";
+    const upVal = matched && matched.proc.uptime ? matched.proc.uptime : "—";
+    renderKpis([["Clients", clients], ["Idle", idleVal], ["Memory", memVal], ["Uptime", upVal]]);
+
+    if (matched) {
+      populateProcessDetails(matched.proc, matched.key);
+    } else if (cand.cmdline) {
       iCmdSec.hidden = false;
-      setText(iCmd, rec.proc.cmdline);
-    } else iCmdSec.hidden = true;
+      setText(iCmd, cand.cmdline);
+      activeCmdToCopy = cand.cmdline;
+    }
+  }
 
-    if (rec.proc.cwd) {
+  function renderSessionInspector(s) {
+    if (!s) {
+      showEmptyInspector("Select a tracked session to inspect its command, ports, and leftover listeners.");
+      return;
+    }
+    iEmpty.hidden = true;
+    iBody.hidden = false;
+    resetInspectorSections();
+
+    iBadge.dataset.rt = "rt-agent";
+    iBadge.className = "rt-badge rt-agent";
+    iBadge.innerHTML = ico("terminal", 14);
+
+    const cmd = (s.command || []).join(" ") || s.id;
+    setText(iTitle, cmd);
+    iPort.hidden = false;
+    setText(iPort, !s.ended_at ? "running" : `exit ${s.exit_code ?? 0}`);
+    setText(iSub, `session ${s.id}`);
+
+    const actSig = `session:${s.key}:${s.leftover_port_count}`;
+    if (iActions.dataset.sig !== actSig) {
+      iActions.dataset.sig = actSig;
+      iActions.textContent = "";
+      iActions.appendChild(createMorphButton("Copy inspect cmd", "terminal", (btn) => {
+        copyText(`whose session ${s.id}`, btn);
+      }));
+      if (s.leftover_port_count > 0) {
+        iActions.appendChild(createMorphButton("Copy sweep cmd", "sparkles", (btn) => {
+          copyText("whose sweep --dry-run", btn);
+        }));
+      }
+    }
+
+    if (s.leftover_port_count > 0) {
+      iWarn.hidden = false;
+      iWarn.innerHTML = `${ico("alert-triangle", 14)}<span>${s.leftover_port_count} leftover ${s.leftover_port_count === 1 ? "port" : "ports"} still listening after this session.</span>`;
+    }
+
+    renderKpis([
+      ["Procs", String(s.process_count || 0)],
+      ["Ports", String(s.port_count || 0)],
+      ["Remotes", String(s.remote_count || 0)],
+      ["Leftovers", String(s.leftover_port_count || 0)]
+    ]);
+
+    iCmdSec.hidden = false;
+    setText(iCmd, cmd);
+    activeCmdToCopy = cmd;
+
+    iEndpointSec.hidden = false;
+    setText(iEndpointTitle, "Session metadata");
+    const metaLines = [`id: ${s.id}`];
+    if (s.started_at) metaLines.push(`started: ${s.started_at}`);
+    if (s.ended_at) metaLines.push(`ended: ${s.ended_at}`);
+    if (s.proxy_enabled) metaLines.push("proxy: enabled");
+    setText(iEndpoint, metaLines.join("\n"));
+  }
+
+  function populateProcessDetails(proc, listenerKey) {
+    if (proc.cmdline) {
+      iCmdSec.hidden = false;
+      setText(iCmd, proc.cmdline);
+      activeCmdToCopy = proc.cmdline;
+    }
+    if (proc.cwd) {
       iCwdSec.hidden = false;
-      setText(iCwd, shortPath(rec.proc.cwd));
-    } else iCwdSec.hidden = true;
-
-    if (rec.proc.ancestry && rec.proc.ancestry.length > 0) {
+      setText(iCwd, shortPath(proc.cwd));
+    }
+    if (proc.ancestry && proc.ancestry.length > 0) {
       iChainSec.hidden = false;
-      setText(iChain, rec.proc.ancestry.join(" → "));
-    } else iChainSec.hidden = true;
-
-    if (rec.proc.supervisor || rec.proc.stop) {
+      setText(iChain, proc.ancestry.join(" → "));
+    }
+    if (proc.supervisor || proc.stop) {
       iSupSec.hidden = false;
-      setText(iSup, [rec.proc.supervisor, rec.proc.stop].filter(Boolean).join(" — "));
-    } else iSupSec.hidden = true;
-
-    if (rec.proc.env && rec.proc.env.length > 0) {
+      setText(iSup, [proc.supervisor, proc.stop].filter(Boolean).join(" — "));
+    }
+    if (proc.env && proc.env.length > 0) {
       iEnvSec.hidden = false;
-      setText(iEnv, rec.proc.env.map((e) => `${e.key}=${e.value}`).join("\n"));
-    } else iEnvSec.hidden = true;
+      setText(iEnv, proc.env.map((e) => `${e.key}=${e.value}`).join("\n"));
+    }
 
-    const flows = rec.proc.outbound || [];
+    const flows = listenerKey ? (proc.outbound || []) : [];
     if (flows.length > 0) {
       iOutSec.hidden = false;
       setText(iOutTitle, `Outbound (${flows.length})`);
-      const expanded = expandedOutKey === rec.key;
+      const expanded = expandedOutKey === listenerKey;
       const shown = flows.slice(0, expanded ? flows.length : 5);
       const oSig = `${expanded}:${shown.map((f) => `${f.state}|${f.remote}|${f.rtt_ms}`).join(";")}`;
       if (iOutList.dataset.sig !== oSig) {
@@ -2481,27 +3645,26 @@ try {
       } else {
         iOutMore.hidden = true;
       }
-    } else {
-      iOutSec.hidden = true;
     }
   }
 
   iCopyCmd.addEventListener("click", () => {
-    const rec = selectedKey ? recordsByKey.get(selectedKey) : null;
-    if (rec && rec.proc.cmdline) copyText(rec.proc.cmdline);
+    if (activeCmdToCopy) copyText(activeCmdToCopy, iCopyCmd);
   });
 
   iOutMore.addEventListener("click", () => {
-    expandedOutKey = expandedOutKey === selectedKey ? null : selectedKey;
+    const key = activeChartKey;
+    if (!key) return;
+    expandedOutKey = expandedOutKey === key ? null : key;
     renderInspector();
   });
 
-  // ── Liveline 60fps Canvas (Fritsch-Carlson Monotone Spline + Lerp) ──
+  // ── Continuous 60fps Liveline Canvas (benjitaylor/liveline math) ──
   const liveline = (() => {
     const ctx = canvas.getContext("2d");
     let displayMax = 1024;
-    let displayRx = 0;
-    let displayTx = 0;
+    let smoothRx = 0;
+    let smoothTx = 0;
     let hoverX = null;
     let lastFrame = performance.now();
 
@@ -2518,7 +3681,7 @@ try {
       const d = new Array(n - 1);
       for (let i = 0; i < n - 1; i++) {
         const dx = xs[i + 1] - xs[i];
-        d[i] = dx > 0 ? (ys[i + 1] - ys[i]) / dx : 0;
+        d[i] = dx > 1e-6 ? (ys[i + 1] - ys[i]) / dx : 0;
       }
       m[0] = d[0];
       m[n - 1] = d[n - 2];
@@ -2558,13 +3721,29 @@ try {
       }
     }
 
+    function interpAtX(xs, vals, targetX) {
+      const n = xs.length;
+      if (n === 0) return 0;
+      if (targetX <= xs[0]) return vals[0];
+      if (targetX >= xs[n - 1]) return vals[n - 1];
+      for (let i = 0; i < n - 1; i++) {
+        if (targetX >= xs[i] && targetX <= xs[i + 1]) {
+          const span = xs[i + 1] - xs[i];
+          const t = span > 1e-6 ? (targetX - xs[i]) / span : 0;
+          return vals[i] + (vals[i + 1] - vals[i]) * t;
+        }
+      }
+      return vals[n - 1];
+    }
+
     function drawSeries(xs, ys, color, baseY, padT, fillAlpha) {
-      if (xs.length === 0) return;
+      if (xs.length < 2) return;
+      const baseAlpha = ctx.globalAlpha;
       ctx.save();
       const grad = ctx.createLinearGradient(0, padT, 0, baseY);
       grad.addColorStop(0, color);
       grad.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.globalAlpha = fillAlpha;
+      ctx.globalAlpha = baseAlpha * fillAlpha;
       ctx.fillStyle = grad;
       ctx.beginPath();
       traceSpline(xs, ys);
@@ -2575,7 +3754,7 @@ try {
       ctx.restore();
 
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.65;
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
       ctx.beginPath();
@@ -2583,9 +3762,39 @@ try {
       ctx.stroke();
     }
 
+    function drawClippedSeries(xs, rxYs, txYs, pal, padL, padT, plotW, plotH, baseY, w, h, scrubX) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padL, padT - 3, plotW, plotH + 6);
+      ctx.clip();
+
+      if (scrubX != null) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, scrubX, h);
+        ctx.clip();
+        drawSeries(xs, txYs, pal.tx, baseY, padT, 0.14);
+        drawSeries(xs, rxYs, pal.rx, baseY, padT, 0.16);
+        ctx.restore();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(scrubX, 0, w - scrubX, h);
+        ctx.clip();
+        ctx.globalAlpha = 0.36;
+        drawSeries(xs, txYs, pal.tx, baseY, padT, 0.14);
+        drawSeries(xs, rxYs, pal.rx, baseY, padT, 0.16);
+        ctx.restore();
+      } else {
+        drawSeries(xs, txYs, pal.tx, baseY, padT, 0.14);
+        drawSeries(xs, rxYs, pal.rx, baseY, padT, 0.16);
+      }
+      ctx.restore();
+    }
+
     function frame(now) {
       requestAnimationFrame(frame);
-      if (document.hidden || inspector.hidden || !selectedKey) {
+      if (document.hidden || inspectorWrap.hidden || iChartWell.hidden || !activeChartKey) {
         lastFrame = now;
         return;
       }
@@ -2604,9 +3813,9 @@ try {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      const entry = historyMap.get(selectedKey);
+      const entry = historyMap.get(activeChartKey);
       const pts = entry ? entry.points : [];
-      const padL = 4, padR = 6, padT = 8, padB = 6;
+      const padL = 4, padR = 7, padT = 9, padB = 7;
       const plotW = w - padL - padR;
       const plotH = h - padT - padB;
       const baseY = padT + plotH;
@@ -2622,7 +3831,8 @@ try {
       ctx.stroke();
 
       const nowMs = Date.now();
-      const windowStart = nowMs - WINDOW_SEC * 1000;
+      const windowMs = WINDOW_SEC * 1000;
+      const windowStart = nowMs - windowMs;
       const visible = pts.filter((p) => p.t >= windowStart - 4000);
 
       let peak = 0;
@@ -2630,29 +3840,30 @@ try {
         if (p.rx > peak) peak = p.rx;
         if (p.tx > peak) peak = p.tx;
       }
-      const last = visible[visible.length - 1] || { rx: 0, tx: 0 };
+      const last = visible[visible.length - 1] || { t: nowMs, rx: 0, tx: 0 };
 
-      const alpha = 1 - Math.exp(-dt * 7);
-      displayMax += (Math.max(1024, peak * 1.18) - displayMax) * alpha;
-      displayRx += (last.rx - displayRx) * alpha;
-      displayTx += (last.tx - displayTx) * alpha;
+      const alpha = 1 - Math.exp(-dt * 8);
+      const reduced = reduceMotionQuery.matches;
+      displayMax += (Math.max(1024, peak * 1.18) - displayMax) * (reduced ? 1 : alpha);
+      smoothRx += (last.rx - smoothRx) * (reduced ? 1 : alpha);
+      smoothTx += (last.tx - smoothTx) * (reduced ? 1 : alpha);
 
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const curRx = reduced ? last.rx : displayRx;
-      const curTx = reduced ? last.tx : displayTx;
+      const toX = (tMs) => padL + ((tMs - windowStart) / windowMs) * plotW;
+      const toY = (val) => Math.max(padT, Math.min(baseY, baseY - Math.min(1, val / displayMax) * plotH));
+      const tipX = padL + plotW;
 
-      if (visible.length === 0 || peak < 1) {
+      if (visible.length === 0 || (peak < 1 && smoothRx < 1 && smoothTx < 1)) {
         ctx.strokeStyle = pal.rx;
-        ctx.globalAlpha = 0.45;
+        ctx.globalAlpha = 0.4;
         ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.moveTo(padL, baseY - 0.5);
-        ctx.lineTo(w - padR, baseY - 0.5);
+        ctx.lineTo(tipX, baseY - 0.5);
         ctx.stroke();
         ctx.globalAlpha = 1;
         ctx.fillStyle = pal.rx;
         ctx.beginPath();
-        ctx.arc(w - padR, baseY - 0.5, 2.4, 0, Math.PI * 2);
+        ctx.arc(tipX, baseY - 0.5, 2.5, 0, Math.PI * 2);
         ctx.fill();
 
         setText(cRx, "RX 0 B/s");
@@ -2662,52 +3873,81 @@ try {
       }
 
       const xs = [];
+      const rxVals = [];
+      const txVals = [];
       const rxYs = [];
       const txYs = [];
+
+      // Keep historical vertices at exact stable timestamps and append the continuous live tip at nowMs.
       for (let i = 0; i < visible.length; i++) {
         const p = visible[i];
-        const frac = Math.max(0, Math.min(1, (p.t - windowStart) / (WINDOW_SEC * 1000)));
-        xs.push(padL + frac * plotW);
-        const rv = i === visible.length - 1 ? curRx : p.rx;
-        const tv = i === visible.length - 1 ? curTx : p.tx;
-        rxYs.push(baseY - Math.min(1, rv / displayMax) * plotH);
-        txYs.push(baseY - Math.min(1, tv / displayMax) * plotH);
+        const x = toX(p.t);
+        const rv = i === visible.length - 1 ? smoothRx : p.rx;
+        const tv = i === visible.length - 1 ? smoothTx : p.tx;
+        xs.push(x);
+        rxVals.push(rv);
+        txVals.push(tv);
+        rxYs.push(toY(rv));
+        txYs.push(toY(tv));
       }
 
-      drawSeries(xs, txYs, pal.tx, baseY, padT, 0.14);
-      drawSeries(xs, rxYs, pal.rx, baseY, padT, 0.16);
+      if (xs.length === 0 || tipX - xs[xs.length - 1] > 0.5) {
+        xs.push(tipX);
+        rxVals.push(smoothRx);
+        txVals.push(smoothTx);
+        rxYs.push(toY(smoothRx));
+        txYs.push(toY(smoothTx));
+      }
 
-      const ex = xs[xs.length - 1];
-      ctx.fillStyle = pal.tx;
-      ctx.beginPath(); ctx.arc(ex, txYs[txYs.length - 1], 2.3, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = pal.rx;
-      ctx.beginPath(); ctx.arc(ex, rxYs[rxYs.length - 1], 2.5, 0, Math.PI * 2); ctx.fill();
+      const scrubX = hoverX != null ? Math.max(xs[0], Math.min(tipX, hoverX)) : null;
+      drawClippedSeries(xs, rxYs, txYs, pal, padL, padT, plotW, plotH, baseY, w, h, scrubX);
 
-      if (hoverX != null) {
-        let idx = 0, best = Infinity;
-        for (let i = 0; i < xs.length; i++) {
-          const d = Math.abs(xs[i] - hoverX);
-          if (d < best) { best = d; idx = i; }
-        }
-        const hx = xs[idx];
-        const hp = visible[idx];
+      if (scrubX != null) {
+        const sRx = interpAtX(xs, rxVals, scrubX);
+        const sTx = interpAtX(xs, txVals, scrubX);
+        const sRxY = toY(sRx);
+        const sTxY = toY(sTx);
+
         ctx.save();
         ctx.strokeStyle = pal.ink;
-        ctx.globalAlpha = 0.25;
+        ctx.globalAlpha = 0.24;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(Math.round(hx) + 0.5, padT);
-        ctx.lineTo(Math.round(hx) + 0.5, baseY);
+        ctx.moveTo(Math.round(scrubX) + 0.5, padT);
+        ctx.lineTo(Math.round(scrubX) + 0.5, baseY);
         ctx.stroke();
         ctx.restore();
 
-        const ago = Math.max(0, Math.round((nowMs - hp.t) / 1000));
-        setText(cRx, `RX ${fmtRate(hp.rx)}`);
-        setText(cTx, `TX ${fmtRate(hp.tx)}`);
-        setText(cPeak, `-${ago}s`);
+        ctx.fillStyle = pal.tx;
+        ctx.beginPath(); ctx.arc(scrubX, sTxY, 2.8, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = pal.rx;
+        ctx.beginPath(); ctx.arc(scrubX, sRxY, 2.8, 0, Math.PI * 2); ctx.fill();
+
+        const frac = Math.max(0, Math.min(1, (scrubX - padL) / plotW));
+        const ago = Math.max(0, Math.round((1 - frac) * WINDOW_SEC));
+        setText(cRx, `RX ${fmtRate(sRx)}`);
+        setText(cTx, `TX ${fmtRate(sTx)}`);
+        setText(cPeak, ago === 0 ? "now" : `-${ago}s`);
       } else {
-        setText(cRx, `RX ${fmtRate(last.rx)}`);
-        setText(cTx, `TX ${fmtRate(last.tx)}`);
+        const liveTxY = txYs[txYs.length - 1];
+        const liveRxY = rxYs[rxYs.length - 1];
+        if (!reduced && (smoothRx > 64 || smoothTx > 64)) {
+          const pulse = 0.5 + 0.5 * Math.sin(now * 0.0045);
+          ctx.save();
+          ctx.globalAlpha = 0.14 + pulse * 0.14;
+          ctx.fillStyle = smoothTx > smoothRx ? pal.tx : pal.rx;
+          ctx.beginPath();
+          ctx.arc(tipX, smoothTx > smoothRx ? liveTxY : liveRxY, 4.5 + pulse * 2.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.fillStyle = pal.tx;
+        ctx.beginPath(); ctx.arc(tipX, liveTxY, 2.4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = pal.rx;
+        ctx.beginPath(); ctx.arc(tipX, liveRxY, 2.6, 0, Math.PI * 2); ctx.fill();
+
+        setText(cRx, `RX ${fmtRate(smoothRx)}`);
+        setText(cTx, `TX ${fmtRate(smoothTx)}`);
         setText(cPeak, `peak ${fmtRate(peak)}`);
       }
     }
@@ -2719,18 +3959,25 @@ try {
 
     requestAnimationFrame(frame);
     return {
-      resetScale() { displayMax = 1024; displayRx = 0; displayTx = 0; }
+      resetScale() { displayMax = 1024; smoothRx = 0; smoothTx = 0; }
     };
   })();
 
   // ── Navigation, Search & Keyboard ─────────────────────────────────
-  function setActiveTab(tab) {
+  function setActiveTab(tab, fromPointer = false) {
+    if (activeTab === tab) return;
     activeTab = tab;
     render();
+    if (fromPointer && !reduceMotionQuery.matches && typeof listRoot.animate === "function") {
+      listRoot.animate(
+        [{ opacity: 0.45 }, { opacity: 1 }],
+        { duration: 150, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
+      );
+    }
   }
 
   for (const btn of dockBtns) {
-    btn.addEventListener("click", () => setActiveTab(btn.dataset.dock));
+    btn.addEventListener("click", () => setActiveTab(btn.dataset.dock, true));
   }
 
   function clearSearch() {
@@ -2741,15 +3988,15 @@ try {
 
   queryInput.addEventListener("input", render);
   searchClear.addEventListener("click", clearSearch);
-  groupModeEl.addEventListener("change", render);
-  showTimewait.addEventListener("change", render);
+  timewaitBtn.addEventListener("click", () => {
+    showTimewait = !showTimewait;
+    render();
+  });
 
   pauseBtn.addEventListener("click", () => {
     paused = !paused;
     pauseBtn.setAttribute("aria-pressed", paused ? "true" : "false");
-    pauseIco.innerHTML = paused
-      ? '<path d="M8 6l10 6-10 6V6Z" fill="currentColor" stroke="none"/>'
-      : '<path d="M9 6v12M15 6v12"/>';
+    pauseUse.setAttribute("href", paused ? "#ico-play" : "#ico-pause");
     updateTopStatus();
     if (!paused) refresh();
   });
@@ -2757,6 +4004,7 @@ try {
   retryBtn.addEventListener("click", () => refresh());
 
   document.addEventListener("keydown", (e) => {
+    if (sortPopover.isOpen() || morePopover.isOpen()) return;
     const inField = e.target && e.target.closest && e.target.closest("input, textarea, select");
     if (e.key === "/" && !inField && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
@@ -2779,17 +4027,21 @@ try {
     if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
     if ((e.key === "j" || e.key === "ArrowDown" || e.key === "k" || e.key === "ArrowUp") && visibleKeys.length > 0) {
       e.preventDefault();
-      const idx = visibleKeys.indexOf(selectedKey);
+      const mode = currentMode();
+      const idx = visibleKeys.indexOf(selectedByMode[mode]);
       const down = e.key === "j" || e.key === "ArrowDown";
       const next = down
         ? (idx < 0 ? 0 : Math.min(visibleKeys.length - 1, idx + 1))
         : (idx <= 0 ? 0 : idx - 1);
-      selectListener(visibleKeys[next], inspectorOpen);
+      selectCurrentItem(visibleKeys[next], inspectorOpen, false);
     } else if (e.key === "i") {
       e.preventDefault();
       inspectorOpen = !inspectorOpen;
       inspectorDismissed = !inspectorOpen;
-      if (inspectorOpen && !selectedKey && visibleKeys.length > 0) selectedKey = visibleKeys[0];
+      const mode = currentMode();
+      if (inspectorOpen && !selectedByMode[mode] && visibleKeys.length > 0) {
+        selectedByMode[mode] = visibleKeys[0];
+      }
       render();
     }
   });
