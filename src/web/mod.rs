@@ -10,9 +10,11 @@ use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
-use crate::engine::{list_listening, outbound_report, topology};
+use crate::engine::{list_listening, outbound_report, overview, topology};
 use crate::error::{Error, Result};
-use crate::model::{ListenReport, OutboundFilter, OutboundReport, QueryOpts, Topology};
+use crate::model::{
+    ListenReport, OutboundFilter, OutboundReport, OverviewReport, QueryOpts, Topology,
+};
 
 const INDEX: &str = include_str!("index.html");
 
@@ -45,6 +47,7 @@ pub fn router(port: u16) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/api/topology", get(api_topology))
+        .route("/api/overview", get(api_overview))
         .route("/api/ports", get(api_ports))
         .route("/api/outbound", get(api_outbound))
         .layer(middleware::from_fn(move |req, next| async move {
@@ -116,6 +119,10 @@ async fn index() -> Html<&'static str> {
 
 async fn api_topology() -> std::result::Result<Json<Topology>, (StatusCode, String)> {
     blocking(topology).await.map(Json)
+}
+
+async fn api_overview() -> std::result::Result<Json<OverviewReport>, (StatusCode, String)> {
+    blocking(overview).await.map(Json)
 }
 
 async fn api_ports() -> std::result::Result<Json<ListenReport>, (StatusCode, String)> {

@@ -638,6 +638,272 @@ pub fn is_sensitive_daemon(comm: &str, args0: &str, exe: &str) -> bool {
     })
 }
 
+/// Human-friendly runtime category and display title derived from redacted argv
+/// and process metadata (never allocates extra `/proc` reads).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeMeta {
+    pub runtime: String,
+    pub display_name: String,
+}
+
+/// Identify the closest coding-agent launcher from process ancestry or marker env vars.
+/// Never reads or returns secret environment values.
+pub fn detect_launcher(ancestry_comms: &[String], environ: &[(String, String)]) -> Option<String> {
+    for comm in ancestry_comms.iter().rev() {
+        if let Some(label) = agent_label_from_comm(comm) {
+            return Some(label.to_string());
+        }
+    }
+    for (key, val) in environ {
+        if val.is_empty() {
+            continue;
+        }
+        let upper = key.to_ascii_uppercase();
+        if upper == "CLAUDECODE" || upper == "CLAUDE_CODE" || upper.starts_with("CLAUDE_CODE_") {
+            return Some("Claude".to_string());
+        }
+        if upper == "CODEX_SANDBOX" || upper == "CODEX_CI" || upper == "CODEX_THREAD_ID" {
+            return Some("Codex".to_string());
+        }
+        if upper == "CURSOR_AGENT" || upper == "CURSOR_TRACE_ID" {
+            return Some("Cursor".to_string());
+        }
+        if upper == "AIDER_MODEL" || upper == "AIDER_CHAT_HISTORY_FILE" {
+            return Some("Aider".to_string());
+        }
+        if upper == "ANTIGRAVITY_SESSION" || upper == "AGY_CONVERSATION_ID" {
+            return Some("Antigravity".to_string());
+        }
+    }
+    None
+}
+
+fn agent_label_from_comm(comm: &str) -> Option<&'static str> {
+    let base = base_name(comm).to_ascii_lowercase();
+    match base.as_str() {
+        "claude" | "claude-code" => Some("Claude"),
+        "codex" => Some("Codex"),
+        "cursor" | "cursor-agent" => Some("Cursor"),
+        "antigravity" => Some("Antigravity"),
+        "aider" => Some("Aider"),
+        "windsurf" => Some("Windsurf"),
+        "opencode" => Some("OpenCode"),
+        "gemini" | "gemini-cli" => Some("Gemini"),
+        _ => None,
+    }
+}
+
+/// Classify a process's runtime icon bucket (`next`, `vite`, `node`, `rust`,
+/// `python`, `go`, `db`, `container`, `agent`, `browser`, `service`) and clean
+/// display label. Callers must pass already-redacted `args` when secrets are hidden.
+pub fn classify_runtime(
+    comm: &str,
+    args: &[String],
+    supervisor: Option<&SupervisorInfo>,
+) -> RuntimeMeta {
+    let base = base_name(comm);
+    let lower = base.to_ascii_lowercase();
+
+    // Databases & local infrastructure stores
+    if let Some(db_name) = database_display_name(&lower) {
+        return RuntimeMeta {
+            runtime: "db".to_string(),
+            display_name: db_name.to_string(),
+        };
+    }
+
+    // Explicit Next.js / Vite detection (either direct binary or via node/bun/pnpm)
+    if lower.starts_with("next-server") || lower == "next" || args_has_tool(args, "next") {
+        let is_dev = args.iter().any(|a| a == "dev");
+        return RuntimeMeta {
+            runtime: "next".to_string(),
+            display_name: if is_dev { "next dev" } else { "next-server" }.to_string(),
+        };
+    }
+    if lower == "vite" || args_has_tool(args, "vite") {
+        return RuntimeMeta {
+            runtime: "vite".to_string(),
+            display_name: "vite".to_string(),
+        };
+    }
+
+    // JavaScript / TypeScript runtimes
+    if matches!(
+        lower.as_str(),
+        "node" | "nodejs" | "bun" | "deno" | "tsx" | "ts-node" | "npm" | "pnpm" | "yarn"
+    ) {
+        let display = js_script_label(args).unwrap_or_else(|| base.to_string());
+        return RuntimeMeta {
+            runtime: "node".to_string(),
+            display_name: display,
+        };
+    }
+
+    // Python runtimes & servers
+    if lower.starts_with("python")
+        || matches!(
+            lower.as_str(),
+            "uvicorn" | "gunicorn" | "flask" | "fastapi" | "uv" | "pytest"
+        )
+    {
+        let display = if lower.starts_with("python") {
+            python_script_label(args).unwrap_or_else(|| base.to_string())
+        } else {
+            base.to_string()
+        };
+        return RuntimeMeta {
+            runtime: "python".to_string(),
+            display_name: display,
+        };
+    }
+
+    // Rust & Go toolchains
+    if matches!(
+        lower.as_str(),
+        "cargo" | "cargo-watch" | "bacon" | "rustc" | "rust-analyzer" | "whose"
+    ) {
+        return RuntimeMeta {
+            runtime: "rust".to_string(),
+            display_name: base.to_string(),
+        };
+    }
+    if matches!(lower.as_str(), "go" | "air" | "gopls" | "dlv") {
+        return RuntimeMeta {
+            runtime: "go".to_string(),
+            display_name: base.to_string(),
+        };
+    }
+
+    // Container runtimes & proxies
+    if matches!(
+        lower.as_str(),
+        "docker-proxy" | "rootlessport" | "pasta" | "podman" | "containerd"
+    ) || supervisor.is_some_and(|sup| {
+        matches!(
+            sup.kind.as_str(),
+            "docker" | "compose" | "podman" | "containerd" | "kubernetes"
+        )
+    }) {
+        let display = supervisor
+            .filter(|sup| sup.kind == "compose" && !sup.name.is_empty())
+            .map(|sup| sup.name.clone())
+            .unwrap_or_else(|| base.to_string());
+        return RuntimeMeta {
+            runtime: "container".to_string(),
+            display_name: display,
+        };
+    }
+
+    // Coding agents & IDE language servers
+    if agent_label_from_comm(&lower).is_some() || lower == "language_server" {
+        return RuntimeMeta {
+            runtime: "agent".to_string(),
+            display_name: base.to_string(),
+        };
+    }
+
+    // Browsers
+    if matches!(
+        lower.as_str(),
+        "chromium" | "chrome" | "google-chrome" | "brave" | "firefox" | "webkit"
+    ) {
+        return RuntimeMeta {
+            runtime: "browser".to_string(),
+            display_name: base.to_string(),
+        };
+    }
+
+    RuntimeMeta {
+        runtime: "service".to_string(),
+        display_name: if base.is_empty() {
+            "unknown".to_string()
+        } else {
+            base.to_string()
+        },
+    }
+}
+
+fn database_display_name(lower: &str) -> Option<&'static str> {
+    match lower {
+        "postgres" | "postmaster" => Some("postgres"),
+        "mysqld" | "mariadbd" => Some("mysql"),
+        "redis-server" => Some("redis"),
+        "valkey-server" => Some("valkey"),
+        "mongod" => Some("mongodb"),
+        "memcached" => Some("memcached"),
+        "clickhouse-server" => Some("clickhouse"),
+        "cockroach" => Some("cockroachdb"),
+        "rabbitmq-server" => Some("rabbitmq"),
+        "nats-server" => Some("nats"),
+        "minio" => Some("minio"),
+        "mailpit" => Some("mailpit"),
+        _ => None,
+    }
+}
+
+fn args_has_tool(args: &[String], tool: &str) -> bool {
+    args.iter().skip(1).take(4).any(|arg| {
+        let b = base_name(arg).to_ascii_lowercase();
+        b == tool || b == format!("{tool}.js") || b == format!("{tool}.mjs")
+    })
+}
+
+fn safe_display_token(raw: &str) -> Option<String> {
+    let base = base_name(raw);
+    if base.is_empty()
+        || base.len() > 36
+        || base.starts_with('-')
+        || base.contains("<redacted>")
+        || base.contains("://")
+        || base.contains('=')
+        || looks_like_secret_token(base)
+    {
+        return None;
+    }
+    Some(base.to_string())
+}
+
+fn js_script_label(args: &[String]) -> Option<String> {
+    for arg in args.iter().skip(1).take(6) {
+        if arg.starts_with('-') {
+            continue;
+        }
+        let lower = arg.to_ascii_lowercase();
+        if lower.ends_with(".js")
+            || lower.ends_with(".mjs")
+            || lower.ends_with(".cjs")
+            || lower.ends_with(".ts")
+            || lower.ends_with(".mts")
+        {
+            if let Some(name) = safe_display_token(arg) {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+fn python_script_label(args: &[String]) -> Option<String> {
+    let mut iter = args.iter().skip(1).take(8);
+    while let Some(arg) = iter.next() {
+        if arg == "-m" {
+            if let Some(module) = iter.next() {
+                return safe_display_token(module);
+            }
+        }
+        if arg == "-c" {
+            return None;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        if arg.ends_with(".py") {
+            return safe_display_token(arg);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -925,5 +1191,98 @@ mod tests {
             ""
         ));
         assert!(!is_sensitive_daemon("node", "node", "/usr/bin/node"));
+    }
+
+    #[test]
+    fn detects_coding_agent_launcher_from_ancestry_or_env() {
+        let chain = vec![
+            "systemd".to_string(),
+            "tmux".to_string(),
+            "claude".to_string(),
+            "zsh".to_string(),
+            "node".to_string(),
+        ];
+        assert_eq!(detect_launcher(&chain, &[]).as_deref(), Some("Claude"));
+
+        let nested = vec![
+            "antigravity".to_string(),
+            "zsh".to_string(),
+            "codex".to_string(),
+            "python3".to_string(),
+        ];
+        assert_eq!(detect_launcher(&nested, &[]).as_deref(), Some("Codex"));
+
+        let env = vec![("CLAUDECODE".to_string(), "1".to_string())];
+        assert_eq!(
+            detect_launcher(&["zsh".to_string(), "node".to_string()], &env).as_deref(),
+            Some("Claude")
+        );
+        assert_eq!(
+            detect_launcher(&["systemd".to_string(), "zsh".to_string()], &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn classifies_runtimes_and_never_leaks_redacted_secrets_in_display_name() {
+        let next = classify_runtime(
+            "node",
+            &[
+                "node".into(),
+                "./node_modules/.bin/next".into(),
+                "dev".into(),
+                "--turbo".into(),
+            ],
+            None,
+        );
+        assert_eq!(next.runtime, "next");
+        assert_eq!(next.display_name, "next dev");
+
+        let vite = classify_runtime(
+            "node",
+            &["node".into(), "/app/node_modules/.bin/vite".into()],
+            None,
+        );
+        assert_eq!(vite.runtime, "vite");
+        assert_eq!(vite.display_name, "vite");
+
+        let ts = classify_runtime(
+            "node",
+            &["node".into(), "--watch".into(), "src/server.ts".into()],
+            None,
+        );
+        assert_eq!(ts.runtime, "node");
+        assert_eq!(ts.display_name, "server.ts");
+
+        let py = classify_runtime(
+            "python3",
+            &[
+                "python3".into(),
+                "-m".into(),
+                "http.server".into(),
+                "3000".into(),
+            ],
+            None,
+        );
+        assert_eq!(py.runtime, "python");
+        assert_eq!(py.display_name, "http.server");
+
+        let pg = classify_runtime("postgres", &["postgres".into()], None);
+        assert_eq!(pg.runtime, "db");
+        assert_eq!(pg.display_name, "postgres");
+
+        let rust = classify_runtime("cargo-watch", &["cargo-watch".into()], None);
+        assert_eq!(rust.runtime, "rust");
+
+        // Passing redacted argv with secret-like tokens never leaks them into display_name.
+        let redacted = redact_cmdline(&[
+            "python3".into(),
+            "-m".into(),
+            "sk-live-SECRET-TOKEN-9999".into(),
+            "--token=sk-live-SECRET-TOKEN-9999".into(),
+        ]);
+        let safe = classify_runtime("python3", &redacted, None);
+        assert_eq!(safe.display_name, "python3");
+        assert!(!safe.display_name.contains("SECRET"));
     }
 }

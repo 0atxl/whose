@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 use whose::{
-    inspect_ports, list_listening, outbound_report, parse_port_spec, topology, OutboundFilter,
-    QueryOpts,
+    inspect_ports, list_listening, outbound_report, overview, parse_port_spec, topology,
+    OutboundFilter, QueryOpts,
 };
 
 const LISTENER_SCRIPT: &str = r#"
@@ -101,9 +101,11 @@ fn secrets_are_redacted_across_every_output_surface() {
     .unwrap();
     assert_no_secrets("OutboundReport", &outbound_json, &secrets);
 
-    // 4. Topology
+    // 4. Topology & OverviewReport
     let topo_json = serde_json::to_string(&topology(&opts).unwrap()).unwrap();
     assert_no_secrets("Topology", &topo_json, &secrets);
+    let overview_json = serde_json::to_string(&overview(&opts).unwrap()).unwrap();
+    assert_no_secrets("OverviewReport", &overview_json, &secrets);
 
     // 5. CLI `whose kill :PORT --dry-run` (text)
     let dry_text = Command::new(env!("CARGO_BIN_EXE_whose"))
@@ -142,7 +144,12 @@ fn secrets_are_redacted_across_every_output_surface() {
         }
         thread::sleep(Duration::from_millis(50));
     }
-    for path in ["/api/topology", "/api/ports", "/api/outbound"] {
+    for path in [
+        "/api/topology",
+        "/api/overview",
+        "/api/ports",
+        "/api/outbound",
+    ] {
         let body = http_get(dash_port, path);
         assert!(body.contains("200"), "{path}: {body}");
         assert_no_secrets(&format!("web {path}"), &body, &secrets);

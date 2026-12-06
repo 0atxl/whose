@@ -4,8 +4,8 @@ mod git;
 use std::collections::HashMap;
 
 pub use attrib::{
-    classify, filter_env, is_sensitive_daemon, query_systemd_unit, redact_cmdline,
-    systemd_service_unit, SupervisorFacts, SystemdUnitState,
+    classify, classify_runtime, detect_launcher, filter_env, is_sensitive_daemon,
+    query_systemd_unit, redact_cmdline, systemd_service_unit, SupervisorFacts, SystemdUnitState,
 };
 pub use git::find_git;
 

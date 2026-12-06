@@ -38,6 +38,11 @@ fn dashboard_binds_loopback_and_serves_json() {
     assert!(api.contains("groups"));
     let topo = http_get(port, "/api/topology");
     assert!(topo.contains("projects"));
+    let ov = http_get(port, "/api/overview");
+    assert!(ov.contains("200"));
+    assert!(ov.contains("triage"));
+    assert!(ov.contains("sweep"));
+    assert!(ov.contains("sessions"));
 
     let report = inspect_ports(
         parse_port_spec(&port.to_string()).unwrap(),

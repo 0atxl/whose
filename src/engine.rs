@@ -3,20 +3,23 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use crate::context::{
-    ancestry, classify, filter_env, find_git, query_systemd_unit, redact_cmdline,
-    systemd_service_unit, SupervisorFacts, SystemdUnitState,
+    ancestry, classify, classify_runtime, detect_launcher, filter_env, find_git,
+    query_systemd_unit, redact_cmdline, systemd_service_unit, SupervisorFacts, SystemdUnitState,
 };
 use crate::error::Result;
+use crate::kill::sweep_leftovers;
 use crate::model::{
     exposure_of, exposure_warning, format_addr, format_uptime, is_listener, is_outbound_state,
     is_wildcard_ip, normalize_ip, FlowReport, InspectReport, KillTarget, ListFilter, ListenReport,
-    OutboundFilter, OutboundReport, OwnerReport, PortBrief, PortReport, ProcessNode, ProjectGroup,
-    ProjectNode, Proto, QueryOpts, SockState, SocketRec, TcpInfoOut, Topology, UnmappedListen,
+    OutboundFilter, OutboundReport, OverviewReport, OwnerReport, PortBrief, PortReport,
+    ProcessNode, ProjectGroup, ProjectNode, Proto, QueryOpts, SessionListEntry, SockState,
+    SocketRec, SweepCandidate, SweepOpts, TcpInfoOut, Topology, TriageItem, UnmappedListen,
     UNKNOWN_OWNER,
 };
 use crate::netlink;
 use crate::outbound;
 use crate::proc::{self, ProcessRec};
+use crate::session;
 
 struct World {
     sockets: Vec<SocketRec>,
@@ -189,6 +192,10 @@ pub fn topology(opts: &QueryOpts) -> Result<Topology> {
     let mut project_nodes = Vec::new();
     for (_label, acc) in projects {
         let mut processes: Vec<_> = acc.processes.into_values().collect();
+        for proc in &mut processes {
+            proc.listens
+                .sort_by(|a, b| a.port.cmp(&b.port).then(a.protocol.cmp(&b.protocol)));
+        }
         processes.sort_by_key(|proc| proc.pid);
         project_nodes.push(ProjectNode {
             label: acc.label,
@@ -198,11 +205,237 @@ pub fn topology(opts: &QueryOpts) -> Result<Topology> {
             processes,
         });
     }
+    project_nodes.sort_by(|a, b| {
+        group_sort_tier(&a.label, a.repo.as_deref(), a.worktree.as_deref())
+            .cmp(&group_sort_tier(
+                &b.label,
+                b.repo.as_deref(),
+                b.worktree.as_deref(),
+            ))
+            .then_with(|| a.label.cmp(&b.label))
+    });
     Ok(Topology {
         socket_source: world.source,
         projects: project_nodes,
         warnings: assembled.warnings,
     })
+}
+
+/// Build the enriched read-only overview combining live topology, dry-run sweep
+/// candidates, recent tracked sessions, and prioritized triage items.
+pub fn overview(opts: &QueryOpts) -> Result<OverviewReport> {
+    let topo = topology(opts)?;
+    let sweep = sweep_leftovers(&SweepOpts {
+        show_secrets: opts.show_secrets,
+        ..SweepOpts::default()
+    })
+    .map(|report| report.candidates)
+    .unwrap_or_default();
+
+    let mut sessions: Vec<SessionListEntry> = session::list_sessions()
+        .map(|report| report.sessions)
+        .unwrap_or_default()
+        .into_iter()
+        .take(20)
+        .collect();
+    if !opts.show_secrets {
+        for entry in &mut sessions {
+            entry.command = redact_cmdline(&entry.command);
+        }
+    }
+
+    let triage = build_triage(&topo.projects, &sweep, &sessions);
+    Ok(OverviewReport {
+        socket_source: topo.socket_source,
+        projects: topo.projects,
+        warnings: topo.warnings,
+        triage,
+        sweep,
+        sessions,
+    })
+}
+
+fn build_triage(
+    projects: &[ProjectNode],
+    sweep: &[SweepCandidate],
+    sessions: &[SessionListEntry],
+) -> Vec<TriageItem> {
+    let mut items = Vec::new();
+
+    // 1. LAN-exposed wildcard/dual-stack listeners (prioritize git worktrees).
+    let mut wt_exposed: Vec<(u16, String)> = Vec::new();
+    let mut any_exposed: Vec<(u16, String)> = Vec::new();
+    let mut seen_wt = HashSet::new();
+    let mut seen_any = HashSet::new();
+    for project in projects {
+        let is_wt = project.repo.is_some() || project.worktree.is_some();
+        for proc in &project.processes {
+            let name = proc
+                .display_name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&proc.comm);
+            for listen in &proc.listens {
+                if !matches!(listen.exposure.as_str(), "wildcard" | "dual-stack") {
+                    continue;
+                }
+                if is_wt && seen_wt.insert((listen.port, proc.pid)) {
+                    wt_exposed.push((listen.port, format!("{name} :{}", listen.port)));
+                }
+                if seen_any.insert((listen.port, proc.pid)) {
+                    any_exposed.push((listen.port, format!("{name} :{}", listen.port)));
+                }
+            }
+        }
+    }
+    if !wt_exposed.is_empty() {
+        let count = wt_exposed.len();
+        let ports: Vec<u16> = wt_exposed.iter().map(|(p, _)| *p).collect();
+        let preview = join_preview(wt_exposed.iter().map(|(_, s)| s.as_str()), 3);
+        items.push(TriageItem {
+            kind: "exposed".to_string(),
+            severity: "warn".to_string(),
+            title: format!(
+                "{count} worktree {} exposed on LAN",
+                if count == 1 { "port" } else { "ports" }
+            ),
+            detail: format!("{preview} bound on all interfaces"),
+            count,
+            action: "exposed".to_string(),
+            ports,
+        });
+    } else if !any_exposed.is_empty() {
+        let count = any_exposed.len();
+        let ports: Vec<u16> = any_exposed.iter().map(|(p, _)| *p).collect();
+        let preview = join_preview(any_exposed.iter().map(|(_, s)| s.as_str()), 3);
+        items.push(TriageItem {
+            kind: "exposed".to_string(),
+            severity: "warn".to_string(),
+            title: format!(
+                "{count} {} bound on all interfaces",
+                if count == 1 { "listener" } else { "listeners" }
+            ),
+            detail: preview,
+            count,
+            action: "exposed".to_string(),
+            ports,
+        });
+    }
+
+    // 2. Leftover / idle servers from dry-run sweep.
+    if !sweep.is_empty() {
+        let count = sweep.len();
+        let sess_count = sweep.iter().filter(|c| c.tier == "session").count();
+        let idle_count = count.saturating_sub(sess_count);
+        let mut parts = Vec::new();
+        if sess_count > 0 {
+            parts.push(format!(
+                "{sess_count} ended {}",
+                if sess_count == 1 {
+                    "session"
+                } else {
+                    "sessions"
+                }
+            ));
+        }
+        if idle_count > 0 {
+            parts.push(format!("{idle_count} idle > 30m"));
+        }
+        let ports: Vec<u16> = sweep.iter().map(|c| c.port).collect();
+        items.push(TriageItem {
+            kind: "sweep".to_string(),
+            severity: "warn".to_string(),
+            title: format!(
+                "{count} cleanup {}",
+                if count == 1 {
+                    "suggestion"
+                } else {
+                    "suggestions"
+                }
+            ),
+            detail: parts.join(" · "),
+            count,
+            action: "sweep".to_string(),
+            ports,
+        });
+    }
+
+    // 3. CLOSE_WAIT socket leaks (>= 4 CLOSE_WAIT sockets on a process).
+    let mut cw_total = 0usize;
+    let mut cw_names: Vec<String> = Vec::new();
+    for project in projects {
+        for proc in &project.processes {
+            let cw = proc
+                .outbound
+                .iter()
+                .filter(|flow| flow.state == "CLOSE_WAIT")
+                .count();
+            if cw >= 4 {
+                cw_total += cw;
+                let name = proc
+                    .display_name
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&proc.comm);
+                cw_names.push(name.to_string());
+            }
+        }
+    }
+    if cw_total > 0 {
+        let preview = join_preview(cw_names.iter().map(String::as_str), 2);
+        items.push(TriageItem {
+            kind: "close_wait".to_string(),
+            severity: "bad".to_string(),
+            title: format!("{cw_total} CLOSE_WAIT sockets on {preview}"),
+            detail: "Possible leaked upstream connections".to_string(),
+            count: cw_total,
+            action: "outbound".to_string(),
+            ports: Vec::new(),
+        });
+    }
+
+    // 4. Active tracked `whose run` sessions.
+    let active_sessions: Vec<&SessionListEntry> = sessions
+        .iter()
+        .filter(|entry| entry.ended_at.is_none())
+        .collect();
+    if !active_sessions.is_empty() {
+        let count = active_sessions.len();
+        let port_sum: usize = active_sessions.iter().map(|s| s.port_count).sum();
+        let preview = join_preview(
+            active_sessions.iter().map(|s| {
+                s.command
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or(s.id.as_str())
+            }),
+            2,
+        );
+        items.push(TriageItem {
+            kind: "session".to_string(),
+            severity: "info".to_string(),
+            title: format!(
+                "{count} active tracked {}",
+                if count == 1 { "session" } else { "sessions" }
+            ),
+            detail: format!("{preview} · {port_sum} port(s) seen"),
+            count,
+            action: "sessions".to_string(),
+            ports: Vec::new(),
+        });
+    }
+
+    items
+}
+
+fn join_preview<'a>(items: impl Iterator<Item = &'a str>, limit: usize) -> String {
+    let collected: Vec<&str> = items.collect();
+    if collected.len() <= limit {
+        collected.join(", ")
+    } else {
+        let head = collected[..limit].join(", ");
+        format!("{head} +{} more", collected.len() - limit)
+    }
 }
 
 pub fn listener_targets(
@@ -324,7 +557,7 @@ fn group_listeners(world: &World, opts: &QueryOpts) -> Vec<ProjectGroup> {
             bucket.ports.push(report);
         }
     }
-    buckets
+    let mut groups: Vec<ProjectGroup> = buckets
         .into_iter()
         .map(|(project, bucket)| {
             let mut ports = bucket.ports;
@@ -337,7 +570,29 @@ fn group_listeners(world: &World, opts: &QueryOpts) -> Vec<ProjectGroup> {
                 ports,
             }
         })
-        .collect()
+        .collect();
+    groups.sort_by(|a, b| {
+        group_sort_tier(&a.project, a.repo.as_deref(), a.worktree.as_deref())
+            .cmp(&group_sort_tier(
+                &b.project,
+                b.repo.as_deref(),
+                b.worktree.as_deref(),
+            ))
+            .then_with(|| a.project.cmp(&b.project))
+    });
+    groups
+}
+
+fn group_sort_tier(label: &str, repo: Option<&str>, worktree: Option<&str>) -> u8 {
+    if repo.is_some() || worktree.is_some() {
+        0
+    } else if label == "(no project)" {
+        2
+    } else if label.starts_with("unknown ") {
+        3
+    } else {
+        1
+    }
 }
 
 fn project_key(owner: &OwnerReport) -> (String, Option<String>, Option<String>, Option<String>) {
@@ -531,6 +786,8 @@ fn owner_report(world: &World, pid: u32, opts: &QueryOpts) -> Option<OwnerReport
         let args = redact_cmdline(&proc.args);
         (args.join(" "), args)
     };
+    let launcher = detect_launcher(&ancestry_comms, &proc.environ);
+    let runtime_meta = classify_runtime(&proc.comm, &args, supervisor.as_ref());
     let uid = proc.uid.unwrap_or(0);
     Some(OwnerReport {
         pid,
@@ -549,6 +806,9 @@ fn owner_report(world: &World, pid: u32, opts: &QueryOpts) -> Option<OwnerReport
         ancestry: chain,
         git,
         supervisor,
+        launcher,
+        runtime: Some(runtime_meta.runtime),
+        display_name: Some(runtime_meta.display_name),
         env: filter_env(&proc.environ, opts.show_secrets),
     })
 }
@@ -623,16 +883,25 @@ fn push_listen(
     } else {
         sock.tcp.as_ref().map(TcpInfoOut::from)
     };
+    let owner_status =
+        if !sock.pids.is_empty() && sock.pids.iter().any(|pid| owners.contains_key(pid)) {
+            "known"
+        } else if sock.uid != world.self_uid {
+            "other-uid"
+        } else {
+            UNKNOWN_OWNER
+        };
+    let local = format_addr(sock.local_addr, sock.local_port);
+    let exposure = exposure_of(sock);
     let brief = PortBrief {
         protocol: sock.protocol.as_str().to_string(),
         state: sock.state.as_str().to_string(),
-        local: format_addr(sock.local_addr, sock.local_port),
+        local: local.clone(),
         port: sock.local_port,
-        exposure: exposure_of(sock).as_str().to_string(),
-        warning: exposure_warning(
-            exposure_of(sock),
-            &format_addr(sock.local_addr, sock.local_port),
-        ),
+        exposure: exposure.as_str().to_string(),
+        warning: exposure_warning(exposure, &local),
+        uid: sock.uid,
+        owner_status: owner_status.to_string(),
         tcp,
         idle_ms: activity.idle_ms,
         idle_status: activity.idle_status,
@@ -656,12 +925,18 @@ fn push_listen(
             .entry(sock.uid)
             .or_insert_with(|| ProcessNode {
                 pid: 0,
+                comm: String::new(),
                 cmdline: crate::model::unknown_owner_group(sock.uid),
+                cwd: None,
                 ancestry: Vec::new(),
                 uptime: String::new(),
+                uptime_secs: 0,
                 rss_bytes: 0,
                 supervisor: None,
                 stop: None,
+                launcher: None,
+                runtime: None,
+                display_name: None,
                 env: Vec::new(),
                 listens: Vec::new(),
                 outbound: Vec::new(),
@@ -715,19 +990,25 @@ fn process_slot<'a>(
 fn process_node(owner: &OwnerReport) -> ProcessNode {
     ProcessNode {
         pid: owner.pid,
+        comm: owner.comm.clone(),
         cmdline: owner.cmdline.clone(),
+        cwd: owner.cwd.clone(),
         ancestry: owner
             .ancestry
             .iter()
             .map(|item| item.comm.clone())
             .collect(),
         uptime: owner.uptime.clone(),
+        uptime_secs: owner.uptime_secs,
         rss_bytes: owner.rss_bytes,
         supervisor: owner
             .supervisor
             .as_ref()
             .map(|s| format!("{}:{}", s.kind, s.name)),
         stop: owner.supervisor.as_ref().map(|s| s.stop.clone()),
+        launcher: owner.launcher.clone(),
+        runtime: owner.runtime.clone(),
+        display_name: owner.display_name.clone(),
         env: owner.env.clone(),
         listens: Vec::new(),
         outbound: Vec::new(),
@@ -841,5 +1122,105 @@ mod tests {
         assert_eq!(empty.idle_status.as_deref(), Some("no_clients"));
         assert_eq!(empty.active_clients, Some(0));
         assert_eq!(empty.idle_ms, None);
+    }
+
+    #[test]
+    fn build_triage_surfaces_exposed_sweep_close_wait_and_active_sessions() {
+        let mut cw_flows = Vec::new();
+        for i in 0..5 {
+            cw_flows.push(FlowReport {
+                protocol: "tcp".into(),
+                state: "CLOSE_WAIT".into(),
+                direction: "outbound".into(),
+                local: format!("127.0.0.1:{}", 50000 + i),
+                remote: "127.0.0.1:5432".into(),
+                uid: 1000,
+                inode: i as u64,
+                rtt_us: None,
+                rtt_ms: None,
+                total_retrans: None,
+                bytes_acked: None,
+                bytes_received: None,
+                bytes_sent: None,
+                idle_ms: None,
+            });
+        }
+        let projects = vec![ProjectNode {
+            label: "app @ /work/app (feat/ui)".into(),
+            repo: Some("app".into()),
+            worktree: Some("/work/app".into()),
+            branch: Some("feat/ui".into()),
+            processes: vec![ProcessNode {
+                pid: 4242,
+                comm: "node".into(),
+                cmdline: "node next dev".into(),
+                cwd: Some("/work/app".into()),
+                ancestry: vec!["claude".into(), "node".into()],
+                uptime: "10m".into(),
+                uptime_secs: 600,
+                rss_bytes: 1024,
+                supervisor: None,
+                stop: None,
+                launcher: Some("Claude".into()),
+                runtime: Some("next".into()),
+                display_name: Some("next dev".into()),
+                env: Vec::new(),
+                listens: vec![PortBrief {
+                    protocol: "tcp".into(),
+                    state: "LISTEN".into(),
+                    local: "0.0.0.0:3000".into(),
+                    port: 3000,
+                    exposure: "wildcard".into(),
+                    warning: Some("wildcard".into()),
+                    uid: 1000,
+                    owner_status: "known".into(),
+                    tcp: None,
+                    idle_ms: Some(1000),
+                    idle_status: Some("active".into()),
+                    active_clients: Some(1),
+                    bytes_sent: None,
+                    bytes_received: None,
+                }],
+                outbound: cw_flows,
+            }],
+        }];
+        let sweep = vec![SweepCandidate {
+            tier: "session".into(),
+            reason: "ended session".into(),
+            session_id: Some("20261206-01".into()),
+            protocol: "tcp".into(),
+            local: "127.0.0.1:5173".into(),
+            port: 5173,
+            pid: 9999,
+            comm: "vite".into(),
+            cmdline: "vite".into(),
+            idle_ms: Some(2_000_000),
+            idle_status: Some("active".into()),
+            uptime_secs: 3000,
+            kill_command: "whose kill :5173".into(),
+            result: None,
+        }];
+        let sessions = vec![SessionListEntry {
+            id: "20261206-live".into(),
+            command: vec!["claude".into()],
+            started_at: "2026-12-06T00:00:00Z".into(),
+            ended_at: None,
+            exit_code: None,
+            proxy_enabled: false,
+            process_count: 2,
+            port_count: 1,
+            remote_count: 3,
+            leftover_port_count: 0,
+        }];
+
+        let triage = build_triage(&projects, &sweep, &sessions);
+        let kinds: Vec<&str> = triage.iter().map(|t| t.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["exposed", "sweep", "close_wait", "session"]);
+        assert_eq!(triage[0].ports, vec![3000]);
+        assert_eq!(triage[1].ports, vec![5173]);
+        assert_eq!(triage[2].count, 5);
+        assert_eq!(triage[3].count, 1);
+
+        assert!(build_triage(&[], &[], &[]).is_empty());
     }
 }

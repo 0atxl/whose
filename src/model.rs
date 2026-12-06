@@ -476,6 +476,12 @@ pub struct OwnerReport {
     pub git: Option<GitInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supervisor: Option<SupervisorInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launcher: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub env: Vec<EnvPair>,
 }
 
@@ -593,6 +599,34 @@ pub struct Topology {
     pub warnings: Vec<String>,
 }
 
+/// High-priority actionable signal for triage cards in the dashboard and TUI.
+#[derive(Debug, Clone, Serialize)]
+pub struct TriageItem {
+    /// `exposed`, `sweep`, `close_wait`, or `session`.
+    pub kind: String,
+    /// `warn`, `bad`, or `info`.
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+    pub count: usize,
+    /// Navigation target hint (`exposed`, `sweep`, `outbound`, or `sessions`).
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<u16>,
+}
+
+/// Enriched read-only dashboard & TUI snapshot combining topology, triage
+/// signals, dry-run sweep candidates, and recent tracked sessions.
+#[derive(Debug, Clone, Serialize)]
+pub struct OverviewReport {
+    pub socket_source: String,
+    pub projects: Vec<ProjectNode>,
+    pub warnings: Vec<String>,
+    pub triage: Vec<TriageItem>,
+    pub sweep: Vec<SweepCandidate>,
+    pub sessions: Vec<SessionListEntry>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ProjectNode {
     pub label: String,
@@ -608,14 +642,24 @@ pub struct ProjectNode {
 #[derive(Debug, Clone, Serialize)]
 pub struct ProcessNode {
     pub pid: u32,
+    pub comm: String,
     pub cmdline: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
     pub ancestry: Vec<String>,
     pub uptime: String,
+    pub uptime_secs: u64,
     pub rss_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supervisor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launcher: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub env: Vec<EnvPair>,
     pub listens: Vec<PortBrief>,
     pub outbound: Vec<FlowReport>,
@@ -630,6 +674,8 @@ pub struct PortBrief {
     pub exposure: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    pub uid: u32,
+    pub owner_status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tcp: Option<TcpInfoOut>,
     #[serde(skip_serializing_if = "Option::is_none")]
