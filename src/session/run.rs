@@ -553,7 +553,7 @@ fn collect_leftovers(my_pid: u32) -> (Vec<SessionLeftoverProcess>, Vec<SessionLe
                             comm: owner.comm.clone(),
                             idle_ms: port.idle_ms,
                             idle_status: port.idle_status.clone(),
-                            kill_command: format!("whose kill :{}", port.port),
+                            kill_command: format!("whose kill :{} --dry-run", port.port),
                         });
                     }
                 }

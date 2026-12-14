@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Whose — Find the process, worktree and agent behind a port</title>
+    <meta
+      name="description"
+      content="Trace a local port to its process, Git branch and coding agent. Check socket traffic and preview leftover dev servers on Linux without root."
+    />
+    <meta name="theme-color" content="#fdfdfc" />
+    <link rel="icon" href="mark.svg?v=2" />
+    <link rel="stylesheet" href="style.css?v=2" />
+    <script defer src="trace.js?v=2"></script>
+  </head>
+  <body id="top">
+    <nav aria-label="Main">
+      <a class="logo" href="#top"><img src="mark.svg?v=2" width="39" height="28" alt="" />Whose</a>
+      <a href="#dashboard" class="overview">Dashboard</a>
+      <a href="https://github.com/0atxl/whose#usage">Docs</a>
+      <a href="https://github.com/0atxl/whose">GitHub ↗</a>
+    </nav>
+    <main>
+      <header>
+        <h1>
+          Who’s using <span>port <strong id="number">3000</strong>?</span>
+        </h1>
+        <p>
+          Find the process, Git worktree and coding agent behind a local port. Run Whose on Linux
+          without root.
+        </p>
+        <div class="actions">
+          <a class="cta" href="#install">Install Whose <span aria-hidden="true">↓</span></a>
+          <a href="https://github.com/0atxl/whose#usage">Read the docs →</a>
+        </div>
+      </header>
+      <div class="demo" aria-label="Example port inspection" role="group">
+        <div class="prompt">
+          <samp>whose <span id="port">:3000</span></samp>
+          <div class="ports" role="group" aria-label="Select example port" hidden>
+            <button type="button" aria-pressed="true">:3000</button>
+            <button type="button" aria-pressed="false">:5173</button>
+          </div>
+        </div>
+        <dl aria-live="polite" aria-atomic="true">
+          <dt>Process</dt>
+          <dd id="process">Next.js · PID 16183</dd>
+          <dt>Branch</dt>
+          <dd id="branch">storefront / main</dd>
+          <dt>Launcher</dt>
+          <dd id="launcher">Codex</dd>
+        </dl>
+      </div>
+      <section class="trace">
+        <h2>Follow the port.</h2>
+        <p>Two worktrees, two dev servers. Select a port above to see which agent started it.</p>
+        <svg
+          id="route"
+          role="img"
+          aria-label="Port 3000 belongs to Next.js on the main branch of storefront, launched by Codex."
+        ></svg>
+        <noscript>Port 3000 → Next.js → storefront / main → Codex</noscript>
+      </section>
+      <section id="dashboard">
+        <h2>See all your worktrees.</h2>
+        <p>Open the local dashboard to check active connections, traffic and idle time.</p>
+        <figure>
+          <picture>
+            <source
+              media="(max-width: 760px)"
+              srcset="whose-phone-3000.png"
+              width="390"
+              height="706"
+            />
+            <img
+              src="whose-desktop-3000.png"
+              width="1440"
+              height="916"
+              loading="lazy"
+              alt="Whose dashboard showing Next.js on port 3000, started by Codex."
+            />
+          </picture>
+          <figcaption><code>whose serve</code><span>127.0.0.1:7070</span></figcaption>
+        </figure>
+      </section>
+      <section class="split commands">
+        <div>
+          <h2>In the terminal</h2>
+          <p>
+            Inspect one listener, check outbound connections or watch a worktree. Add
+            <code>--json</code> to inspection commands for scripts.
+          </p>
+        </div>
+        <div class="examples">
+          <details open>
+            <summary>Find servers left running</summary>
+            <pre><code>whose sweep</code></pre>
+            <p>
+              Preview leftover servers without stopping anything. Start an agent with
+              <code>whose run -- codex</code> to track what it leaves behind.
+            </p>
+          </details>
+          <details>
+            <summary>Check outbound traffic</summary>
+            <pre><code id="outbound">whose outbound --pid 16183</code></pre>
+            <p>
+              See where a process connects. On Linux, check round-trip time, retransmissions and
+              byte counts when the kernel provides them.
+            </p>
+          </details>
+          <details>
+            <summary>Watch live activity</summary>
+            <pre><code>whose watch</code></pre>
+            <p>
+              Search by port, branch or process in the terminal. For a read-only browser dashboard,
+              run <code>whose serve</code> and open the local address it prints.
+            </p>
+          </details>
+          <details>
+            <summary>Preview a cleanup</summary>
+            <pre><code id="cleanup">whose kill :3000 --dry-run</code></pre>
+            <p>
+              Review the listeners and descendants that would be stopped across TCP and UDP on port
+              <span id="target-port">3000</span>. This preview sends no signals.
+            </p>
+          </details>
+        </div>
+      </section>
+      <section class="split" id="install" tabindex="-1">
+        <div>
+          <h2>Get Whose</h2>
+          <p>
+            Download a binary for Linux or macOS. Linux supports the full set of socket metrics. The
+            macOS fallback uses <code>lsof</code> or <code>netstat</code>.
+          </p>
+          <div class="actions">
+            <a class="cta" href="https://github.com/0atxl/whose/releases">GitHub Releases ↗</a>
+          </div>
+        </div>
+        <div>
+          <h3>Build from source</h3>
+          <p>Requires Git and Rust 1.88 or newer.</p>
+          <pre><code>cargo install --git https://github.com/0atxl/whose --tag v0.1.0-beta.1 --locked</code></pre>
+          <h3>Try it on a local port</h3>
+          <pre><code id="try-port">whose :3000</code></pre>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <a class="logo" href="#top"><img src="mark.svg?v=2" width="39" height="28" alt="" />Whose</a>
+      <a href="https://github.com/0atxl/whose#usage">Docs</a
+      ><a href="https://github.com/0atxl/whose">GitHub</a>
+      <a href="https://github.com/0atxl/whose/blob/HEAD/LICENSE">MIT License</a>
+    </footer>
+  </body>
+</html>

@@ -1,0 +1,13 @@
+[package]
+name = "whose-gui"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+whose = { path = ".." }
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+
+[profile.dev]
+debug = 0

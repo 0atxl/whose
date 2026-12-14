@@ -1,3 +1,5 @@
+mod icons;
+
 use std::net::{Ipv4Addr, SocketAddr};
 
 use axum::body::Body;
@@ -44,7 +46,32 @@ pub async fn serve(port: u16) -> Result<()> {
 }
 
 pub fn router(port: u16) -> Router {
-    Router::new()
+    let mut router = icons::register(Router::new());
+    for (path, content_type, body) in [
+        ("/dashboard.css", "text/css", include_str!("dashboard.css")),
+        (
+            "/dashboard.js",
+            "text/javascript",
+            include_str!("dashboard.js"),
+        ),
+        ("/model.js", "text/javascript", include_str!("model.js")),
+        (
+            "/liveline.js",
+            "text/javascript",
+            include_str!("liveline.js"),
+        ),
+        (
+            "/inspector.js",
+            "text/javascript",
+            include_str!("inspector.js"),
+        ),
+    ] {
+        router = router.route(
+            path,
+            get(move || async move { ([(header::CONTENT_TYPE, content_type)], body) }),
+        );
+    }
+    router
         .route("/", get(index))
         .route("/api/topology", get(api_topology))
         .route("/api/overview", get(api_overview))

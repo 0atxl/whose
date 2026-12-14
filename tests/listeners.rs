@@ -101,3 +101,22 @@ fn our_socket_inodes() -> Vec<u64> {
     }
     inodes
 }
+
+#[test]
+fn plain_inspection_leads_with_the_address_and_shows_activity_once() {
+    let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = tcp.local_addr().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_whose"))
+        .args(["--no-color", &format!(":{}", addr.port())])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(!text.contains('\x1b'));
+    let line = text
+        .lines()
+        .find(|l| l.starts_with(&addr.to_string()))
+        .unwrap();
+    assert!(line.contains(&format!("pid {}", std::process::id())));
+    assert_eq!(text.matches("no clients").count(), 1);
+}

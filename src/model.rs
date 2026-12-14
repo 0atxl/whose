@@ -455,6 +455,7 @@ pub struct Ancestor {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OwnerReport {
+    pub start_ticks: u64,
     pub pid: u32,
     pub uid: u32,
     pub pgid: u32,
@@ -641,6 +642,7 @@ pub struct ProjectNode {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProcessNode {
+    pub start_ticks: u64,
     pub pid: u32,
     pub comm: String,
     pub cmdline: String,
@@ -667,6 +669,7 @@ pub struct ProcessNode {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PortBrief {
+    pub inode: u64,
     pub protocol: String,
     pub state: String,
     pub local: String,
@@ -729,14 +732,17 @@ impl Default for SweepOpts {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SweepCandidate {
+    pub shared: bool,
     /// `"session"` (ended `whose run` descendant) or `"orphaned_idle"`.
     pub tier: String,
     pub reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    pub inode: u64,
     pub protocol: String,
     pub local: String,
     pub port: u16,
+    pub start_ticks: u64,
     pub pid: u32,
     pub comm: String,
     pub cmdline: String,

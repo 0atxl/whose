@@ -33,6 +33,36 @@ fn dashboard_binds_loopback_and_serves_json() {
     let page = http_get(port, "/");
     assert!(page.contains("200"));
     assert!(page.contains("whose"));
+    for path in [
+        "/dashboard.js",
+        "/dashboard.css",
+        "/model.js",
+        "/liveline.js",
+        "/inspector.js",
+        "/icons/vite",
+        "/icons/NOTICE.txt",
+    ] {
+        let asset = http_get(port, path);
+        assert!(asset.starts_with("HTTP/1.1 200"), "{path}");
+        let request =
+            format!("GET {path} HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n");
+        assert!(
+            http_get_raw(port, &request).starts_with("HTTP/1.1 403"),
+            "{path}"
+        );
+    }
+    let icon = http_get(port, "/icons/vite");
+    assert!(icon.contains("content-type: image/svg+xml"));
+    assert!(icon.contains("x-content-type-options: nosniff"));
+    assert!(icon.contains("cross-origin-resource-policy: same-origin"));
+    assert!(icon.contains("<svg "));
+    for path in [
+        "/icons/unknown",
+        "/icons/%2e%2e%2fCargo.toml",
+        "/icons/desktop.png",
+    ] {
+        assert!(http_get(port, path).starts_with("HTTP/1.1 404"), "{path}");
+    }
     let api = http_get(port, "/api/ports");
     assert!(api.contains("200"));
     assert!(api.contains("groups"));
@@ -43,6 +73,21 @@ fn dashboard_binds_loopback_and_serves_json() {
     assert!(ov.contains("triage"));
     assert!(ov.contains("sweep"));
     assert!(ov.contains("sessions"));
+    let data: serde_json::Value =
+        serde_json::from_str(ov.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let process = data["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["processes"].as_array().unwrap())
+        .find(|p| p["pid"] == child.id())
+        .unwrap();
+    assert!(process["start_ticks"].as_u64().unwrap() > 0);
+    assert!(process["listens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l["port"] == port && l["inode"].as_u64().unwrap() > 0));
 
     let report = inspect_ports(
         parse_port_spec(&port.to_string()).unwrap(),
@@ -80,8 +125,8 @@ fn dashboard_binds_loopback_and_serves_json() {
         ),
     );
     assert!(
-        !post_ok.contains("403"),
-        "loopback Origin should pass the check, got {post_ok}"
+        post_ok.starts_with("HTTP/1.1 405"),
+        "loopback requests must still be read-only"
     );
 
     let _ = child.kill();

@@ -36,3 +36,15 @@ pub use session::{list_sessions, load_session, run_session, RunOpts};
 pub fn run() -> Result<i32> {
     cli::run()
 }
+
+/// Shared presentation and reviewed listener actions for native dashboards.
+pub mod dashboard {
+    pub use crate::engine::ListenerId;
+    pub use crate::kill::{confirm_listener, review_listener, Review};
+    pub use crate::model::{format_bytes, Topology};
+    pub use crate::tui::{
+        history::{flow_key, port_key, History, Trail},
+        rows::{dashboard_rows, matches, Row},
+        Tab,
+    };
+}

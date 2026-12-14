@@ -7,7 +7,7 @@ use crate::context::{
     query_systemd_unit, redact_cmdline, systemd_service_unit, SupervisorFacts, SystemdUnitState,
 };
 use crate::error::Result;
-use crate::kill::sweep_leftovers;
+use crate::kill::sweep_listeners;
 use crate::model::{
     exposure_of, exposure_warning, format_addr, format_uptime, is_listener, is_outbound_state,
     is_wildcard_ip, normalize_ip, FlowReport, InspectReport, KillTarget, ListFilter, ListenReport,
@@ -34,7 +34,20 @@ struct World {
     source: String,
 }
 
+/// Identity of a single observed binding. A numeric port can have several.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ListenerId {
+    pub port: u16,
+    pub protocol: String,
+    pub local: String,
+    pub inode: u64,
+    pub pid: u32,
+    pub start_ticks: u64,
+}
+
 pub struct ListenerSnapshot {
+    pub listeners: Vec<ListenerId>,
+    pub starts: HashMap<u32, u64>,
     pub targets: Vec<KillTarget>,
     pub unmapped: Vec<UnmappedListen>,
     pub proc_rows: Vec<(u32, u32, u32)>,
@@ -168,14 +181,18 @@ pub fn outbound_report(filter: &OutboundFilter, opts: &QueryOpts) -> Result<Outb
 
 pub fn topology(opts: &QueryOpts) -> Result<Topology> {
     let world = load(|sock| is_listener(sock) || is_outbound_state(sock.state))?;
-    let owners = owners_for(&world, opts);
-    let listens = listen_index(&world);
+    Ok(build_topology(&world, opts))
+}
+
+fn build_topology(world: &World, opts: &QueryOpts) -> Topology {
+    let owners = owners_for(world, opts);
+    let listens = listen_index(world);
     let mut projects: BTreeMap<String, ProjectAccum> = BTreeMap::new();
     for sock in &world.sockets {
         if !is_listener(sock) {
             continue;
         }
-        push_listen(&world, &mut projects, &owners, sock);
+        push_listen(world, &mut projects, &owners, sock);
     }
     for sock in &world.sockets {
         if !is_outbound_state(sock.state) || outbound::is_inbound(sock, &listens) {
@@ -214,30 +231,32 @@ pub fn topology(opts: &QueryOpts) -> Result<Topology> {
             ))
             .then_with(|| a.label.cmp(&b.label))
     });
-    Ok(Topology {
-        socket_source: world.source,
+    Topology {
+        socket_source: world.source.clone(),
         projects: project_nodes,
         warnings: assembled.warnings,
-    })
+    }
 }
 
 /// Build the enriched read-only overview combining live topology, dry-run sweep
 /// candidates, recent tracked sessions, and prioritized triage items.
 pub fn overview(opts: &QueryOpts) -> Result<OverviewReport> {
-    let topo = topology(opts)?;
-    let sweep = sweep_leftovers(&SweepOpts {
-        show_secrets: opts.show_secrets,
-        ..SweepOpts::default()
-    })
-    .map(|report| report.candidates)
-    .unwrap_or_default();
+    // Keep candidate badges and the inspector on the same socket and process snapshot.
+    let world = load(|sock| is_listener(sock) || is_outbound_state(sock.state))?;
+    let mut topo = build_topology(&world, opts);
+    let sweep = sweep_listeners(&SweepOpts::default(), group_listeners(&world, opts))
+        .map(|report| report.candidates)
+        .unwrap_or_else(|_| {
+            topo.warnings.push("Cleanup data unavailable".into());
+            Vec::new()
+        });
 
-    let mut sessions: Vec<SessionListEntry> = session::list_sessions()
+    let mut sessions = session::list_sessions()
         .map(|report| report.sessions)
-        .unwrap_or_default()
-        .into_iter()
-        .take(20)
-        .collect();
+        .unwrap_or_else(|_| {
+            topo.warnings.push("Session data unavailable".into());
+            Vec::new()
+        });
     if !opts.show_secrets {
         for entry in &mut sessions {
             entry.command = redact_cmdline(&entry.command);
@@ -443,6 +462,7 @@ pub fn listener_targets(
     show_secrets: bool,
 ) -> Result<ListenerSnapshot> {
     let world = load(|sock| spec.contains(sock.local_port) && is_listener(sock))?;
+    let mut listeners = Vec::new();
     let mut targets: BTreeMap<u32, KillTarget> = BTreeMap::new();
     let mut unmapped = Vec::new();
     for sock in &world.sockets {
@@ -468,6 +488,14 @@ pub fn listener_targets(
                 });
                 continue;
             };
+            listeners.push(ListenerId {
+                port: sock.local_port,
+                protocol: sock.protocol.as_str().into(),
+                local: format_addr(sock.local_addr, sock.local_port),
+                inode: sock.inode,
+                pid: *pid,
+                start_ticks: proc.start_ticks,
+            });
             let target = targets
                 .entry(*pid)
                 .or_insert_with(|| kill_target(&world, proc, show_secrets));
@@ -482,9 +510,16 @@ pub fn listener_targets(
     let proc_rows = world
         .procs
         .values()
+        .filter(|proc| proc.pid != proc.sid)
         .map(|proc| (proc.pid, proc.ppid, proc.pgid))
         .collect();
     Ok(ListenerSnapshot {
+        listeners,
+        starts: world
+            .procs
+            .values()
+            .map(|p| (p.pid, p.start_ticks))
+            .collect(),
         targets: targets.into_values().collect(),
         unmapped,
         proc_rows,
@@ -790,6 +825,7 @@ fn owner_report(world: &World, pid: u32, opts: &QueryOpts) -> Option<OwnerReport
     let runtime_meta = classify_runtime(&proc.comm, &args, supervisor.as_ref());
     let uid = proc.uid.unwrap_or(0);
     Some(OwnerReport {
+        start_ticks: proc.start_ticks,
         pid,
         uid,
         pgid: proc.pgid,
@@ -894,6 +930,7 @@ fn push_listen(
     let local = format_addr(sock.local_addr, sock.local_port);
     let exposure = exposure_of(sock);
     let brief = PortBrief {
+        inode: sock.inode,
         protocol: sock.protocol.as_str().to_string(),
         state: sock.state.as_str().to_string(),
         local: local.clone(),
@@ -909,38 +946,8 @@ fn push_listen(
         bytes_sent: activity.bytes_sent,
         bytes_received: activity.bytes_received,
     };
-    if sock.pids.is_empty() {
-        let label = crate::model::unknown_owner_group(sock.uid);
-        let acc = projects
-            .entry(label.clone())
-            .or_insert_with(|| ProjectAccum {
-                label,
-                repo: None,
-                worktree: None,
-                branch: None,
-                processes: BTreeMap::new(),
-            });
-        let node = acc
-            .processes
-            .entry(sock.uid)
-            .or_insert_with(|| ProcessNode {
-                pid: 0,
-                comm: String::new(),
-                cmdline: crate::model::unknown_owner_group(sock.uid),
-                cwd: None,
-                ancestry: Vec::new(),
-                uptime: String::new(),
-                uptime_secs: 0,
-                rss_bytes: 0,
-                supervisor: None,
-                stop: None,
-                launcher: None,
-                runtime: None,
-                display_name: None,
-                env: Vec::new(),
-                listens: Vec::new(),
-                outbound: Vec::new(),
-            });
+    if owner_status != "known" {
+        let node = unknown_slot(projects, sock.uid);
         node.listens.push(brief);
         return;
     }
@@ -953,12 +960,48 @@ fn push_listen(
     }
 }
 
+fn unknown_slot(projects: &mut BTreeMap<String, ProjectAccum>, uid: u32) -> &mut ProcessNode {
+    let label = crate::model::unknown_owner_group(uid);
+    let acc = projects
+        .entry(label.clone())
+        .or_insert_with(|| ProjectAccum {
+            label,
+            repo: None,
+            worktree: None,
+            branch: None,
+            processes: BTreeMap::new(),
+        });
+    acc.processes.entry(uid).or_insert_with(|| ProcessNode {
+        start_ticks: 0,
+        pid: 0,
+        comm: String::new(),
+        cmdline: crate::model::unknown_owner_group(uid),
+        cwd: None,
+        ancestry: Vec::new(),
+        uptime: String::new(),
+        uptime_secs: 0,
+        rss_bytes: 0,
+        supervisor: None,
+        stop: None,
+        launcher: None,
+        runtime: None,
+        display_name: None,
+        env: Vec::new(),
+        listens: Vec::new(),
+        outbound: Vec::new(),
+    })
+}
+
 fn push_outbound(
     projects: &mut BTreeMap<String, ProjectAccum>,
     owners: &BTreeMap<u32, OwnerReport>,
     sock: &SocketRec,
 ) {
     let flow = flow_of(sock);
+    if !sock.pids.iter().any(|pid| owners.contains_key(pid)) {
+        unknown_slot(projects, sock.uid).outbound.push(flow);
+        return;
+    }
     for pid in &sock.pids {
         let Some(owner) = owners.get(pid) else {
             continue;
@@ -989,6 +1032,7 @@ fn process_slot<'a>(
 
 fn process_node(owner: &OwnerReport) -> ProcessNode {
     ProcessNode {
+        start_ticks: owner.start_ticks,
         pid: owner.pid,
         comm: owner.comm.clone(),
         cmdline: owner.cmdline.clone(),
@@ -1060,6 +1104,17 @@ mod tests {
         s.pids = vec![pid];
         s.tcp = tcp;
         s
+    }
+
+    #[test]
+    fn outbound_with_unavailable_owner_keeps_the_socket_uid() {
+        let mut projects = BTreeMap::new();
+        let sock = tcp_sock(3000, SockState::Established, 100, None);
+        push_outbound(&mut projects, &BTreeMap::new(), &sock);
+        let node = &projects.values().next().unwrap().processes[&sock.uid];
+        assert_eq!(node.pid, 0);
+        assert_eq!(node.outbound[0].uid, sock.uid);
+        assert!(node.comm.is_empty());
     }
 
     #[test]
@@ -1151,6 +1206,7 @@ mod tests {
             worktree: Some("/work/app".into()),
             branch: Some("feat/ui".into()),
             processes: vec![ProcessNode {
+                start_ticks: 100,
                 pid: 4242,
                 comm: "node".into(),
                 cmdline: "node next dev".into(),
@@ -1166,6 +1222,7 @@ mod tests {
                 display_name: Some("next dev".into()),
                 env: Vec::new(),
                 listens: vec![PortBrief {
+                    inode: 42,
                     protocol: "tcp".into(),
                     state: "LISTEN".into(),
                     local: "0.0.0.0:3000".into(),
@@ -1185,6 +1242,9 @@ mod tests {
             }],
         }];
         let sweep = vec![SweepCandidate {
+            start_ticks: 101,
+            inode: 43,
+            shared: false,
             tier: "session".into(),
             reason: "ended session".into(),
             session_id: Some("20261206-01".into()),

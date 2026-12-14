@@ -10,9 +10,10 @@ use nix::sys::signal::{self, Signal};
 use nix::unistd::Pid;
 
 pub use sweep::sweep_leftovers;
+pub(crate) use sweep::sweep_listeners;
 
 use crate::context::is_sensitive_daemon;
-use crate::engine;
+use crate::engine::{self, ListenerId, ListenerSnapshot};
 use crate::error::{Error, Result};
 use crate::model::{
     FreeAction, FreeReport, Identity, KillOpts, KillTarget, PortSpec, SupervisorInfo,
@@ -33,13 +34,104 @@ struct ActiveShot {
     supervisor: Option<SupervisorInfo>,
 }
 
-pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
-    let snap = engine::listener_targets(spec, opts.show_secrets)?;
-    let targets = snap.targets;
-    let unmapped = snap.unmapped;
-    let rows = snap.proc_rows;
-    let ports = collect_ports(&targets, &unmapped);
-    if targets.is_empty() && unmapped.is_empty() {
+/// Row-scoped actions must never silently turn into port-wide actions.
+pub struct Review {
+    pub(crate) listener: ListenerId,
+    pub(crate) members: Vec<(u32, u64)>,
+    pub(crate) warning: Option<String>,
+}
+
+fn matches_listener(snap: &ListenerSnapshot, expected: &ListenerId) -> bool {
+    expected.start_ticks != 0
+        && expected.inode != 0
+        && snap.unmapped.is_empty()
+        && snap.listeners.as_slice() == std::slice::from_ref(expected)
+}
+
+fn members(scope: &Shot, starts: &HashMap<u32, u64>) -> Vec<(u32, u64)> {
+    scope.pids.iter().map(|pid| (*pid, starts[pid])).collect()
+}
+
+impl Review {
+    pub fn listener(&self) -> &ListenerId {
+        &self.listener
+    }
+    pub fn pids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.members.iter().map(|(pid, _)| *pid)
+    }
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
+    }
+}
+
+pub fn review_listener(listener: ListenerId) -> Result<Review> {
+    let snap = engine::listener_targets(PortSpec::single(listener.port), false)?;
+    if !matches_listener(&snap, &listener) {
+        return Err(Error::new(
+            "Shared, unavailable or changed listener. Inspect the port again.",
+        ));
+    }
+    let [target] = snap.targets.as_slice() else {
+        return Err(Error::new("Listener owner unavailable"));
+    };
+    let me = current_identity();
+    let assessment = assess(target, &me);
+    if let Some(reason) = assessment.hard.or(assessment.force) {
+        return Err(Error::new(reason));
+    }
+    let scope = scope_for(target.pid, target.pgid, &snap.proc_rows, &me);
+    if scope.pids.is_empty() {
+        return Err(Error::new("Protected listener or session leader"));
+    }
+    Ok(Review {
+        listener,
+        members: members(&scope, &snap.starts),
+        warning: assessment.confirm,
+    })
+}
+
+pub fn confirm_listener(review: &Review) -> Result<FreeReport> {
+    free_checked(
+        PortSpec::single(review.listener.port),
+        KillOpts {
+            yes: true,
+            ..Default::default()
+        },
+        Some(&review.listener),
+        Some(review),
+    )
+}
+
+pub fn free_port(spec: PortSpec, opts: KillOpts) -> Result<FreeReport> {
+    free_checked(spec, opts, None, None)
+}
+
+fn skipped(port: u16, reason: &str) -> FreeReport {
+    FreeReport {
+        ports: vec![port],
+        executed: false,
+        freed: false,
+        dry_run: false,
+        pids: Vec::new(),
+        actions: Vec::new(),
+        message: format!("skipped :{port} — {reason}"),
+    }
+}
+
+fn free_checked(
+    spec: PortSpec,
+    mut opts: KillOpts,
+    expected: Option<&ListenerId>,
+    review: Option<&Review>,
+) -> Result<FreeReport> {
+    let mut snap = engine::listener_targets(spec, opts.show_secrets)?;
+    if expected.is_some_and(|id| !matches_listener(&snap, id)) {
+        return Ok(skipped(
+            spec.start,
+            "shared or changed listener, preview again",
+        ));
+    }
+    if snap.targets.is_empty() && snap.unmapped.is_empty() {
         return Ok(FreeReport {
             ports: spec.ports().collect(),
             executed: false,
@@ -51,7 +143,11 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
         });
     }
     let me = current_identity();
-    let assessments: Vec<Assessment> = targets.iter().map(|target| assess(target, &me)).collect();
+    let assessments: Vec<Assessment> = snap
+        .targets
+        .iter()
+        .map(|target| assess(target, &me))
+        .collect();
     let needs_confirm = assessments.iter().any(|item| item.confirm.is_some());
     if needs_confirm && !opts.yes && opts.interactive {
         let reason = assessments
@@ -60,9 +156,30 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
             .collect::<Vec<_>>()
             .join("; ");
         if prompt_yes(&reason) {
+            let current = engine::listener_targets(spec, opts.show_secrets)?;
+            // A prompt can stay open indefinitely. Recompute scope on the fresh
+            // snapshot only if the original targets and their policies still match.
+            if current.listeners != snap.listeners
+                || !current.unmapped.is_empty()
+                || current
+                    .targets
+                    .iter()
+                    .map(|t| assess(t, &me))
+                    .ne(assessments.iter().cloned())
+            {
+                return Ok(skipped(
+                    spec.start,
+                    "listeners or policy changed during confirmation",
+                ));
+            }
+            snap = current;
             opts.yes = true;
         }
     }
+    let targets = snap.targets;
+    let unmapped = snap.unmapped;
+    let rows = snap.proc_rows;
+    let ports = collect_ports(&targets, &unmapped);
     let preview_only = opts.dry_run || (opts.require_yes && !opts.yes);
     let hold_for_confirm = assessments.iter().any(|item| item.confirm.is_some()) && !opts.yes;
     let mut actions = Vec::new();
@@ -86,7 +203,21 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
             ));
             continue;
         }
-        let scope = scope_for(target.pid, target.pgid, &rows, &me);
+        let mut scope = scope_for(target.pid, target.pgid, &rows, &me);
+        if let Some(review) = review {
+            if review.members != members(&scope, &snap.starts)
+                || assessment.confirm != review.warning
+            {
+                return Ok(skipped(
+                    spec.start,
+                    "subtree or policy changed, preview again",
+                ));
+            }
+        }
+        if expected.is_some() {
+            // Never widen a reviewed PID list to include new process-group members.
+            scope.kill_group = None;
+        }
         if scope.pids.is_empty() {
             actions.push(action(
                 target,
@@ -163,13 +294,41 @@ pub fn free_port(spec: PortSpec, mut opts: KillOpts) -> Result<FreeReport> {
     if executed {
         let cleared = wait_until_clear(&watch_ports, opts.grace_ms)?;
         if !cleared {
-            let still_bound = engine::listening_ports(&watch_ports)?;
+            // A new listener on the number is not evidence that the old one ignored SIGTERM.
+            let current = engine::listener_targets(spec, false)?;
             let mut escalated_any = false;
             for active in &active_shots {
-                if !active.ports.iter().any(|port| still_bound.contains(port)) {
+                let Some(pid) = actions[active.action_index].pid else {
+                    continue;
+                };
+                if expected.is_some_and(|id| !matches_listener(&current, id))
+                    || !snap
+                        .listeners
+                        .iter()
+                        .any(|id| id.pid == pid && current.listeners.contains(id))
+                {
                     continue;
                 }
-                match deliver(&active.shot, Signal::SIGKILL) {
+                let Some(target) = current.targets.iter().find(|t| t.pid == pid) else {
+                    continue;
+                };
+                let policy = assess(target, &me);
+                if policy.hard.is_some()
+                    || (policy.force.is_some() && !opts.force)
+                    || (policy.confirm.is_some() && !opts.yes)
+                {
+                    continue;
+                }
+                let mut remaining = scope_for(pid, target.pgid, &current.proc_rows, &me);
+                remaining.kill_group = None;
+                remaining.pids.retain(|child| {
+                    active.shot.pids.contains(child)
+                        && snap.starts.get(child) == current.starts.get(child)
+                });
+                if remaining.pids.is_empty() {
+                    continue;
+                }
+                match deliver(&remaining, Signal::SIGKILL) {
                     Ok(()) => {
                         escalated_any = true;
                         actions[active.action_index].result = "escalated".to_string();
@@ -292,6 +451,13 @@ struct Shot {
 }
 
 fn scope_for(listener: u32, pgid: u32, rows: &[(u32, u32, u32)], me: &Identity) -> Shot {
+    // Session leaders are excluded from the signalable process snapshot.
+    if !rows.iter().any(|row| row.0 == listener) {
+        return Shot {
+            kill_group: None,
+            pids: Vec::new(),
+        };
+    }
     let (kill_group, pids) = scope_pids(listener, pgid, rows, me);
     Shot { kill_group, pids }
 }
@@ -350,7 +516,7 @@ fn scope_pids(
     let tree_set: HashSet<u32> = tree.iter().copied().collect();
     let leader_in_tree = tree_set.contains(&pgid);
     let group_safe = leader_in_tree
-        && !members.is_empty()
+        && members.len() == tree.len()
         && members.iter().all(|pid| tree_set.contains(pid))
         && !members.iter().any(|pid| is_protected_pid(*pid, me));
     if group_safe {
@@ -606,6 +772,39 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn confirmation_rejects_a_changed_member_or_replaced_binding() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        // EOF on stdin also closes the disposable listener after a test failure.
+        let mut child = Command::new("python3")
+            .args(["-c", "import socket,sys; s=socket.socket(); s.bind(('127.0.0.1',0)); s.listen(); print(s.getsockname()[1],flush=True); sys.stdin.read()"])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut port = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut port)
+            .unwrap();
+        let spec = PortSpec::single(port.trim().parse().unwrap());
+        let id = engine::listener_targets(spec, false)
+            .unwrap()
+            .listeners
+            .into_iter()
+            .find(|t| t.pid == child.id())
+            .unwrap();
+        let mut review = review_listener(id).unwrap();
+        review.members[0].1 += 1;
+        let result = confirm_listener(&review).unwrap();
+        assert!(!result.executed && result.message.contains("subtree"));
+        review.members[0].1 -= 1;
+        review.listener.inode += 1;
+        let result = confirm_listener(&review).unwrap();
+        assert!(!result.executed && result.message.contains("listener"));
+        assert!(child.try_wait().unwrap().is_none());
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+    }
+
     #[test]
     fn policy_refuses_init_ancestors_and_our_group() {
         let me = me();
@@ -681,6 +880,11 @@ mod tests {
             vec![11, 10],
             "children should be signaled before parent"
         );
+
+        // One descendant has changed its process group. Signal by PID to include it.
+        let (group, pids) = scope_pids(10, 10, &[(10, 1, 10), (11, 10, 11)], &me);
+        assert_eq!(group, None);
+        assert_eq!(pids, vec![11, 10]);
 
         // Non-interactive shell case: background listener shares pgid == me.sid.
         let agent_me = Identity {

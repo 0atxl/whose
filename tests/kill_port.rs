@@ -335,3 +335,50 @@ fn proc_state(pid: u32) -> Option<char> {
     let end = text.rfind(')')?;
     text[end + 1..].split_whitespace().next()?.chars().next()
 }
+
+#[test]
+fn escalation_does_not_follow_rebound_socket_even_with_same_pid() {
+    let script = r#"
+import os, signal, socket, time
+def listener(port):
+    s = socket.socket()
+    s.bind(('127.0.0.1', port))
+    s.listen()
+    return s
+s = listener(0)
+port = s.getsockname()[1]
+def rebound(*args):
+    global s
+    s.close()
+    s = listener(port)
+    print('rebound', flush=True)
+signal.signal(signal.SIGTERM, rebound)
+print(port, flush=True)
+time.sleep(8)
+"#;
+    let mut child = Command::new("python3")
+        .args(["-c", script])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let spec = parse_port_spec(line.trim()).unwrap();
+    let result = free_port(
+        spec,
+        KillOpts {
+            grace_ms: 250,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let alive = child.try_wait().unwrap().is_none();
+    let _ = child.kill();
+    let _ = child.wait();
+    line.clear();
+    reader.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "rebound");
+    assert!(alive && result.executed && !result.freed, "{result:?}");
+    assert_eq!(result.actions[0].result, "signaled");
+}

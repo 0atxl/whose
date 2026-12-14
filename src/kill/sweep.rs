@@ -1,13 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::engine;
+use super::{current_identity, free_checked, skipped};
+use crate::engine::{self, ListenerId};
 use crate::error::Result;
-use crate::kill::{current_identity, free_port};
 use crate::model::{
-    format_idle_ms, Ancestor, FreeReport, Identity, KillOpts, PortSpec, QueryOpts, SweepCandidate,
-    SweepOpts, SweepReport,
+    format_idle_ms, Ancestor, FreeReport, Identity, KillOpts, PortSpec, ProjectGroup, QueryOpts,
+    SweepCandidate, SweepOpts, SweepReport,
 };
-use crate::proc;
 use crate::session;
 
 /// Known live interactive launchers (shells, terminals, multiplexers, IDEs, coding agents).
@@ -71,41 +70,40 @@ const LIVE_LAUNCHERS: &[&str] = &[
 ];
 
 pub fn sweep_leftovers(opts: &SweepOpts) -> Result<SweepReport> {
-    let me = current_identity();
-    let proc_snap = proc::scan_basic()?;
-    let start_ticks_by_pid: HashMap<u32, u64> = proc_snap
-        .procs
-        .iter()
-        .map(|(pid, proc_rec)| (*pid, proc_rec.start_ticks))
-        .collect();
-
-    // Tier 1 lookup: (pid, start_ticks) -> session_id from ended `whose run` sessions.
-    let mut ended_session_procs: HashMap<(u32, u64), String> = HashMap::new();
-    if let Ok(ended) = session::list_ended_sessions() {
-        for sess in ended {
-            for proc_rec in sess.leftover_processes {
-                ended_session_procs
-                    .entry((proc_rec.pid, proc_rec.start_ticks))
-                    .or_insert_with(|| sess.id.clone());
-            }
-            for proc_rec in sess.processes {
-                ended_session_procs
-                    .entry((proc_rec.pid, proc_rec.start_ticks))
-                    .or_insert_with(|| sess.id.clone());
-            }
-        }
-    }
-
     let listen = engine::list_listening(&QueryOpts {
         show_secrets: opts.show_secrets,
     })?;
+    sweep_listeners(opts, listen.groups)
+}
+
+pub(crate) fn sweep_listeners(opts: &SweepOpts, groups: Vec<ProjectGroup>) -> Result<SweepReport> {
+    let me = current_identity();
+    let mut bindings = HashMap::new();
+    for port in groups.iter().flat_map(|g| &g.ports) {
+        *bindings.entry(port.port).or_insert(0) += port.owners.len().max(1);
+    }
+
+    // Tier 1 lookup: (pid, start_ticks) -> session_id from ended `whose run` sessions.
+    let mut ended_session_procs: HashMap<(u32, u64), String> = HashMap::new();
+    for sess in session::list_ended_sessions()? {
+        for proc_rec in sess.leftover_processes {
+            ended_session_procs
+                .entry((proc_rec.pid, proc_rec.start_ticks))
+                .or_insert_with(|| sess.id.clone());
+        }
+        for proc_rec in sess.processes {
+            ended_session_procs
+                .entry((proc_rec.pid, proc_rec.start_ticks))
+                .or_insert_with(|| sess.id.clone());
+        }
+    }
     let min_ms = opts.idle_min.as_millis() as u64;
     let idle_threshold = humantime::format_duration(opts.idle_min).to_string();
 
     let mut seen: BTreeSet<(u16, u32)> = BTreeSet::new();
     let mut candidates: Vec<SweepCandidate> = Vec::new();
 
-    for group in listen.groups {
+    for group in groups {
         for port in group.ports {
             for owner in &port.owners {
                 if owner.uid != me.uid {
@@ -117,7 +115,7 @@ pub fn sweep_leftovers(opts: &SweepOpts) -> Result<SweepReport> {
                 if !seen.insert((port.port, owner.pid)) {
                     continue;
                 }
-                let live_ticks = start_ticks_by_pid.get(&owner.pid).copied().unwrap_or(0);
+                let live_ticks = owner.start_ticks;
                 let session_match = if live_ticks != 0 {
                     ended_session_procs.get(&(owner.pid, live_ticks)).cloned()
                 } else {
@@ -126,6 +124,9 @@ pub fn sweep_leftovers(opts: &SweepOpts) -> Result<SweepReport> {
 
                 if let Some(session_id) = session_match {
                     candidates.push(SweepCandidate {
+                        start_ticks: live_ticks,
+                        inode: port.inode,
+                        shared: bindings[&port.port] != 1,
                         tier: "session".to_string(),
                         reason: format!("descendant of ended session {session_id}"),
                         session_id: Some(session_id),
@@ -138,7 +139,7 @@ pub fn sweep_leftovers(opts: &SweepOpts) -> Result<SweepReport> {
                         idle_ms: port.idle_ms,
                         idle_status: port.idle_status.clone(),
                         uptime_secs: owner.uptime_secs,
-                        kill_command: format!("whose kill :{}", port.port),
+                        kill_command: format!("whose kill :{} --dry-run", port.port),
                         result: None,
                     });
                     continue;
@@ -172,6 +173,9 @@ pub fn sweep_leftovers(opts: &SweepOpts) -> Result<SweepReport> {
 
                 if let Some(reason) = idle_reason {
                     candidates.push(SweepCandidate {
+                        start_ticks: live_ticks,
+                        inode: port.inode,
+                        shared: bindings[&port.port] != 1,
                         tier: "orphaned_idle".to_string(),
                         reason,
                         session_id: None,
@@ -184,7 +188,7 @@ pub fn sweep_leftovers(opts: &SweepOpts) -> Result<SweepReport> {
                         idle_ms: port.idle_ms,
                         idle_status: port.idle_status.clone(),
                         uptime_secs: owner.uptime_secs,
-                        kill_command: format!("whose kill :{}", port.port),
+                        kill_command: format!("whose kill :{} --dry-run", port.port),
                         result: None,
                     });
                 }
@@ -204,22 +208,39 @@ pub fn sweep_leftovers(opts: &SweepOpts) -> Result<SweepReport> {
     let mut skipped_ports = Vec::new();
 
     if opts.apply && !candidates.is_empty() {
-        let unique_ports: BTreeSet<u16> = candidates.iter().map(|c| c.port).collect();
         let mut results_by_port: BTreeMap<u16, FreeReport> = BTreeMap::new();
-        for port in unique_ports {
-            let report = free_port(
-                PortSpec::single(port),
-                KillOpts {
-                    yes: opts.yes,
-                    force: opts.force,
-                    grace_ms: opts.grace_ms,
-                    interactive: opts.interactive,
-                    dry_run: false,
-                    require_yes: false,
-                    tree: true,
-                    show_secrets: opts.show_secrets,
-                },
-            )?;
+        for candidate in &candidates {
+            let port = candidate.port;
+            if results_by_port.contains_key(&port) {
+                continue;
+            }
+            let listener = ListenerId {
+                port,
+                protocol: candidate.protocol.clone(),
+                local: candidate.local.clone(),
+                inode: candidate.inode,
+                pid: candidate.pid,
+                start_ticks: candidate.start_ticks,
+            };
+            let report = if candidate.shared {
+                skipped(port, "multiple listeners or owners share this port")
+            } else {
+                free_checked(
+                    PortSpec::single(port),
+                    KillOpts {
+                        yes: opts.yes,
+                        force: opts.force,
+                        grace_ms: opts.grace_ms,
+                        interactive: opts.interactive,
+                        dry_run: false,
+                        require_yes: false,
+                        tree: true,
+                        show_secrets: opts.show_secrets,
+                    },
+                    Some(&listener),
+                    None,
+                )?
+            };
             if report.freed && report.executed {
                 freed_ports.push(port);
             } else {
@@ -236,8 +257,9 @@ pub fn sweep_leftovers(opts: &SweepOpts) -> Result<SweepReport> {
         format!("no leftover listeners found (idle threshold {idle_threshold})")
     } else if !opts.apply {
         format!(
-            "dry-run: found {} leftover listener(s); pass --apply to free them",
-            candidates.len()
+            "dry-run: {} candidate(s), {} shared. Use --apply to attempt eligible listeners",
+            candidates.len(),
+            candidates.iter().filter(|c| c.shared).count()
         )
     } else if skipped_ports.is_empty() {
         format!(

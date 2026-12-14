@@ -65,7 +65,7 @@ pub enum Cmd {
         #[arg(long)]
         inbound: bool,
     },
-    /// Free a listener: SIGTERM its subtree, then SIGKILL after the grace period.
+    /// Free all matching listeners. Preview their subtrees with --dry-run.
     #[command(alias = "free")]
     Kill {
         /// Port (`:3000`) or range (`3000-3010`).
@@ -89,7 +89,7 @@ pub enum Cmd {
     /// Live dashboard. `tui` is an alias.
     #[command(alias = "tui")]
     Watch,
-    /// Serve a loopback-only topology page.
+    /// Serve the read-only dashboard on 127.0.0.1.
     Serve {
         /// TCP port to bind on 127.0.0.1.
         #[arg(long, default_value_t = 7070)]
@@ -214,7 +214,7 @@ pub fn run() -> Result<i32> {
                 1
             })
         }
-        Some(Cmd::Watch) => tui::run(),
+        Some(Cmd::Watch) => tui::run(color),
         Some(Cmd::Serve { port }) => {
             let runtime = tokio::runtime::Runtime::new()
                 .map_err(|err| crate::error::Error::new(err.to_string()))?;

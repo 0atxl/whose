@@ -98,7 +98,13 @@ pub fn outbound(report: &OutboundReport, color: bool) -> String {
 }
 
 pub fn free(report: &FreeReport, color: bool) -> String {
-    let tone = if report.freed { Tone::Ok } else { Tone::Bad };
+    let tone = if report.freed {
+        Tone::Ok
+    } else if report.dry_run && !report.pids.is_empty() {
+        Tone::Port
+    } else {
+        Tone::Bad
+    };
     let mut lines = vec![paint(color, &report.message, tone)];
     for action in &report.actions {
         let who = match action.pid {
@@ -122,16 +128,6 @@ fn port_block(port: &PortReport, color: bool) -> String {
     let mut lines = vec![port_line(port, color)];
     if let Some(warning) = &port.warning {
         lines.push(format!("  {}", paint(color, warning, Tone::Warn)));
-    }
-    if port.owners.is_empty() {
-        lines.push(format!(
-            "  {}",
-            paint(
-                color,
-                &format!("owner {} (uid {})", port.owner_status, port.uid),
-                Tone::Warn
-            )
-        ));
     }
     for owner in &port.owners {
         lines.extend(owner_lines(owner, color));
@@ -157,16 +153,30 @@ fn port_block(port: &PortReport, color: bool) -> String {
 
 fn port_line(port: &PortReport, color: bool) -> String {
     let head = format!(
-        "{} {} {}",
+        "{}  {:3} {:6}",
+        paint(color, &format!("{:15}", port.local), Tone::Port),
         port.protocol,
         port.state,
-        paint(color, &port.local, Tone::Port)
     );
-    let owner = port
-        .owners
-        .first()
-        .map(|owner| format!("pid {} {}", owner.pid, owner.comm))
-        .unwrap_or_else(|| format!("uid {} {}", port.uid, port.owner_status));
+    let owner = if let Some(owner) = port.owners.first() {
+        let name = owner.display_name.as_deref().unwrap_or(&owner.comm);
+        let launcher = owner
+            .launcher
+            .as_ref()
+            .map(|s| format!(" via {s}"))
+            .unwrap_or_default();
+        let extra = match port.owners.len() {
+            1 => String::new(),
+            n => format!(" +{} more", n - 1),
+        };
+        format!("{name}  pid {}{launcher}{extra}", owner.pid)
+    } else {
+        paint(
+            color,
+            &format!("uid {}  {}", port.uid, port.owner_status),
+            Tone::Warn,
+        )
+    };
     let idle = idle_badge(port)
         .map(|tag| format!("  {}", paint(color, &tag, Tone::Dim)))
         .unwrap_or_default();
@@ -189,17 +199,9 @@ fn idle_badge(port: &PortReport) -> Option<String> {
 fn listener_activity_line(port: &PortReport) -> Option<String> {
     let clients = port.active_clients?;
     if clients == 0 {
-        let up = port
-            .owners
-            .first()
-            .map(|owner| format!(" (up {})", owner.uptime))
-            .unwrap_or_default();
-        return Some(format!("idle  no clients{up}"));
+        return None;
     }
     let mut parts = vec![format!("clients {clients}")];
-    if let Some(ms) = port.idle_ms {
-        parts.push(format!("idle {}", format_idle_ms(ms)));
-    }
     if let Some(sent) = port.bytes_sent {
         parts.push(format!("sent {}", format_bytes(sent)));
     }
@@ -459,6 +461,9 @@ pub fn sweep(report: &SweepReport, color: bool) -> String {
                 format!("  {}", paint(color, "freed", Tone::Ok))
             }
             Some(free) => format!("  {}", paint(color, &free.message, Tone::Bad)),
+            None if item.shared => {
+                format!("  {}", paint(color, "shared port, will skip", Tone::Warn))
+            }
             None => format!("  {}", paint(color, &item.kill_command, Tone::Dim)),
         };
         lines.push(format!(

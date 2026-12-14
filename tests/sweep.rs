@@ -89,10 +89,10 @@ else:
     let pid: u32 = parts.next().unwrap().parse().unwrap();
     let _guard = KillGuard(pid);
 
-    // 1. Dry-run sweep (using a 24h idle threshold so only Tier 1 session leftover matches).
+    // 1. Dry-run sweep (using a 100-year idle threshold so only Tier 1 session leftover matches).
     let dry = Command::new(env!("CARGO_BIN_EXE_whose"))
         .env("WHOSE_STATE_DIR", &state.0)
-        .args(["sweep", "--idle", "24h", "--json"])
+        .args(["sweep", "--idle", "876000h", "--json"])
         .output()
         .unwrap();
     assert!(
@@ -117,10 +117,31 @@ else:
         "dry-run sweep signaled :{port}"
     );
 
+    assert_eq!(
+        cand["kill_command"],
+        format!("whose kill :{port} --dry-run")
+    );
+    // A second, unrelated socket now uses the same number. The old sweep
+    // reduced candidates to ports and would also try to signal the UDP owner.
+    let udp = std::net::UdpSocket::bind(("127.0.0.1", port)).unwrap();
+    let shared = Command::new(env!("CARGO_BIN_EXE_whose"))
+        .env("WHOSE_STATE_DIR", &state.0)
+        .args(["sweep", "--idle", "876000h", "--apply", "--json"])
+        .output()
+        .unwrap();
+    let result: Value = serde_json::from_slice(&shared.stdout).unwrap();
+    assert_eq!(shared.status.code(), Some(1));
+    assert_eq!(result["skipped_ports"], serde_json::json!([port]));
+    assert_eq!(result["candidates"][0]["shared"], true);
+    assert_eq!(result["candidates"][0]["result"]["executed"], false);
+    assert!(TcpListener::bind(("127.0.0.1", port)).is_err());
+    assert!(udp.local_addr().is_ok());
+    drop(udp);
+
     // 2. Apply sweep: frees the surviving session listener.
     let applied = Command::new(env!("CARGO_BIN_EXE_whose"))
         .env("WHOSE_STATE_DIR", &state.0)
-        .args(["sweep", "--idle", "24h", "--apply", "--json"])
+        .args(["sweep", "--idle", "876000h", "--apply", "--json"])
         .output()
         .unwrap();
     assert!(
@@ -167,7 +188,7 @@ fn sweep_ignores_pid_reuse_with_mismatched_start_ticks() {
 
     let dry = Command::new(env!("CARGO_BIN_EXE_whose"))
         .env("WHOSE_STATE_DIR", &state.0)
-        .args(["sweep", "--idle", "24h", "--json"])
+        .args(["sweep", "--idle", "876000h", "--json"])
         .output()
         .unwrap();
     assert!(dry.status.success());
